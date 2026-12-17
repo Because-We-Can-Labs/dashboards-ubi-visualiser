@@ -37,7 +37,7 @@ import {
   undervaluedClasses,
 } from '../common';
 import { httpErrorMessage } from './http_error';
-import { ConversionWarning, PathChips } from './journeys';
+import { ConversionWarning, tokenLabel } from './journeys';
 
 // shortcut: the sections below the overview still show the concept's fictional numbers; each is
 // wired to the attribution index in docs/plans/0011-attribution-tab-tasks.md (groups 3 to 6)
@@ -654,7 +654,7 @@ function JourneyPatterns({
             <div key={p.path.join('>')}>
               <EuiFlexGroup justifyContent="spaceBetween" responsive={false} gutterSize="s">
                 <EuiFlexItem grow={false}>
-                  <PathChips path={p.path} />
+                  <EuiText size="s">{p.path.map(tokenLabel).join(' → ')}</EuiText>
                 </EuiFlexItem>
                 <EuiFlexItem grow={false}>
                   <EuiText size="s">

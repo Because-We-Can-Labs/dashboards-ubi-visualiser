@@ -87,7 +87,7 @@ export function ConversionWarning({ event, c }: { event: string; c: ConversionCh
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
 
 /** A path as coloured action chips with arrows. */
-export function PathChips({ path }: { path: string[] }) {
+function PathChips({ path }: { path: string[] }) {
   return (
     <span style={{ lineHeight: '24px' }}>
       {path.map((t, i) => (
