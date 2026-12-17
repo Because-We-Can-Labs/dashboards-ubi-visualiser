@@ -27,6 +27,7 @@ import {
   EuiSpacer,
   EuiSwitch,
   EuiCheckbox,
+  EuiComboBox,
   EuiTabbedContent,
   EuiText,
   EuiTextArea,
@@ -291,10 +292,16 @@ function FeaturesTab({
 function GeneralTab({
   general,
   set,
+  actions,
 }: {
   general: GeneralSettings;
   set: (g: GeneralSettings) => void;
+  actions: string[]; // action names in the saved events index
 }) {
+  const events = [
+    ...new Set([DEFAULT_GENERAL_SETTINGS.conversion_event, ...actions, general.conversion_event]),
+  ].filter(Boolean);
+  const setEvent = (v: string) => set({ ...general, conversion_event: v.trim() });
   const problems = validateGeneralSettings(general);
   return (
     <EuiForm component="form" isInvalid={problems.length > 0} error={problems}>
@@ -331,11 +338,17 @@ function GeneralTab({
       </EuiFormRow>
       <EuiFormRow
         label="Conversion event"
-        helpText="The action_name that counts as a conversion: purchase, apply, download… The Attribution tab's journey patterns use it; the attribution model must be scored for the same event."
+        helpText="The action_name that counts as a conversion: purchase, apply, download… The list holds the actions in your events index; type another to use it. The Attribution tab's journey patterns use it; the attribution model must be scored for the same event."
       >
-        <EuiFieldText
-          value={general.conversion_event}
-          onChange={(e) => set({ ...general, conversion_event: e.target.value.trim() })}
+        <EuiComboBox
+          aria-label="Conversion event"
+          placeholder="Pick an event or type one"
+          singleSelection={{ asPlainText: true }}
+          options={events.map((label) => ({ label }))}
+          selectedOptions={general.conversion_event ? [{ label: general.conversion_event }] : []}
+          onChange={(o) => setEvent(o[0]?.label ?? '')}
+          onCreateOption={setEvent}
+          customOptionText="Use {searchValue}"
         />
       </EuiFormRow>
     </EuiForm>
@@ -617,6 +630,14 @@ export function SettingsModal({ http, notifications, range, onClose, onSaved }: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ltr, setLtr] = useState<LtrResponse | null>(null);
+  const [actions, setActions] = useState<string[]>([]);
+
+  useEffect(() => {
+    // no list when this fails: the field still takes a typed event
+    http
+      .get<string[]>(`${API_BASE}/events/actions`, { query: { linked: false } })
+      .then(setActions, () => setActions([]));
+  }, [http]);
 
   useEffect(() => {
     // no LTR tab when this fails: the other settings don't depend on it
@@ -679,6 +700,7 @@ export function SettingsModal({ http, notifications, range, onClose, onSaved }: 
                 name: tabName('General', validateGeneralSettings(settings.general)),
                 content: (
                   <GeneralTab
+                    actions={actions}
                     general={settings.general}
                     set={(general) => setSettings({ ...settings, general })}
                   />
