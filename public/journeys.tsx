@@ -49,7 +49,7 @@ const look = (key: string) =>
 export const tokenLabel = (key: string) =>
   `${look(key).label}${tokenCount(key) > 1 ? ` ×${tokenCount(key)}` : ''}`;
 /** Says when the chosen conversion's events cannot appear in paths, and why. */
-function ConversionWarning({ event, c }: { event: string; c: ConversionCheck }) {
+export function ConversionWarning({ event, c }: { event: string; c: ConversionCheck }) {
   if (c.total === 0)
     return (
       <EuiCallOut
@@ -87,7 +87,7 @@ function ConversionWarning({ event, c }: { event: string; c: ConversionCheck }) 
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
 
 /** A path as coloured action chips with arrows. */
-function PathChips({ path }: { path: string[] }) {
+export function PathChips({ path }: { path: string[] }) {
   return (
     <span style={{ lineHeight: '24px' }}>
       {path.map((t, i) => (

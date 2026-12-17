@@ -536,6 +536,28 @@ describe('journeys', () => {
     expect(journeyPath([['search', 1]], 'exact', 'purchase')).toEqual(['search', 'end']);
   });
 
+  it('gives the conversion rate of each pattern before the conversion or end', () => {
+    const raw = [
+      j('a', [
+        ['search', 1],
+        ['click', 1],
+        ['purchase', 1],
+      ]),
+      j('b', [
+        ['search', 1],
+        ['click', 1],
+      ]),
+      j('c', [['search', 1]]),
+    ];
+    const r = journeyReport(raw, { ...opts, cohort: 'with' });
+    expect(r.patterns).toEqual([
+      { path: ['search', 'click'], sessions: 2, converted: 1, rate: 0.5 },
+      { path: ['search'], sessions: 1, converted: 0, rate: 0 },
+    ]);
+    expect(r.conversion_rate).toBeCloseTo(1 / 3);
+    expect(journeyReport(raw, { ...opts, conversion: '' }).patterns).toBeUndefined();
+  });
+
   it('splits sessions by the chosen conversion event', () => {
     const raw = [
       j('a', [

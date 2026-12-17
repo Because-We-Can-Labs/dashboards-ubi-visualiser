@@ -1233,9 +1233,20 @@ export interface ConversionCheck {
   no_session_linked: number; // of those, whose query_id matches a logged search
 }
 
+/** Sessions that went the same way up to their conversion or end, and how many converted. */
+export interface JourneyPatternRow {
+  path: string[]; // the path without its last token (the conversion or end)
+  sessions: number;
+  converted: number;
+  rate: number;
+}
+
 export interface JourneyReport {
   version: number;
   conversion_check?: ConversionCheck; // set when a conversion is chosen
+  // set when a conversion is chosen: by pattern, over every cohort (the cohort only picks paths)
+  patterns?: JourneyPatternRow[];
+  conversion_rate?: number; // of the sessions with the minimum searches
   eligible: number; // sessions starting in the range with the minimum searches, in the cohort
   started_before: number; // read because they had activity in the range, but started earlier
   distinct_paths: number;
@@ -1288,6 +1299,20 @@ export function journeyReport(
       examples: [...g.ids].sort().slice(0, 5),
     }));
 
+  const byPattern = new Map<string, JourneyPatternRow>();
+  for (const x of base) {
+    const path = x.path.slice(0, -1);
+    const k = path.join('>');
+    const g = byPattern.get(k) ?? { path, sessions: 0, converted: 0, rate: 0 };
+    g.sessions++;
+    if (x.converted) g.converted++;
+    g.rate = g.converted / g.sessions;
+    byPattern.set(k, g);
+  }
+  const patterns = [...byPattern.values()]
+    .sort((a, b) => b.sessions - a.sessions || a.path.join('>').localeCompare(b.path.join('>')))
+    .slice(0, o.top);
+
   const excluded: Record<string, number> = {};
   for (const s of started)
     for (const [a, n] of Object.entries(s.ex)) excluded[a] = (excluded[a] ?? 0) + n;
@@ -1301,6 +1326,12 @@ export function journeyReport(
     proxy: eligible.filter((x) => x.s.proxy).length,
     excluded,
     paths,
+    ...(o.conversion
+      ? {
+          patterns,
+          conversion_rate: base.length ? base.filter((x) => x.converted).length / base.length : 0,
+        }
+      : {}),
   };
 }
 

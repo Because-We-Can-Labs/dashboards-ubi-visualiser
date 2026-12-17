@@ -69,9 +69,10 @@ attribution index.
 
 ## 5. Journey patterns (concept page 4)
 
-- [ ] **T5.1 Conversion rate per pattern.** Reuse the Journeys report (`/journeys`); add the
-  conversion rate per path where it is missing, rather than a second path engine.
-- [ ] **T5.2 Wire the section.** Replace the fictional patterns with the top paths by sessions and
+- [x] **T5.1 Conversion rate per pattern.** Reuse the Journeys report (`/journeys`); add the
+  conversion rate per path where it is missing, rather than a second path engine. A pattern is a path
+  without its last token (the conversion or end), counted over every cohort.
+- [x] **T5.2 Wire the section.** Replace the fictional patterns with the top paths by sessions and
   their conversion rate; link to the Journeys tab. Keep the "intent as well as search quality"
   note.
 

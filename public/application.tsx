@@ -713,6 +713,7 @@ function App({
               setQDraft(text); // the Searches tab's "Query starts with" filter
               setView('searches');
             }}
+            onOpenJourneys={() => setView('journeys')}
           />
         ) : view === 'journeys' ? (
           <JourneysView http={http} defaultRange={defaultRange} onOpenSession={setSession} />

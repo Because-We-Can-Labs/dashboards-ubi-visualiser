@@ -30,26 +30,16 @@ import {
   AttributionReport,
   AttributionSessionRow,
   AttributionSessions,
+  JourneyReport,
   QueryContribution,
   QueryCreditRow,
   undervaluedClasses,
 } from '../common';
 import { httpErrorMessage } from './http_error';
+import { ConversionWarning, PathChips } from './journeys';
 
 // shortcut: the sections below the overview still show the concept's fictional numbers; each is
 // wired to the attribution index in docs/plans/0011-attribution-tab-tasks.md (groups 3 to 6)
-const PATTERNS = [
-  { name: 'Broad search → Refinement → Click', rate: 12.4, sessions: 2500 },
-  { name: 'Search → Click → Search → Click', rate: 8.7, sessions: 3000 },
-  { name: 'Single search → Click', rate: 5.2, sessions: 6000 },
-  {
-    name: 'Repeated searches with overlapping results',
-    rate: 1.6,
-    sessions: 4000,
-  },
-  { name: 'Multiple searches without clicks', rate: 0.4, sessions: 2000 },
-];
-
 const ACTIONS = [
   {
     n: 87,
@@ -83,6 +73,7 @@ const EVALUATION = [
 ].map(([traditional, journey]) => ({ traditional, journey }));
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const pctOne = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 function Section({
   title,
@@ -247,21 +238,26 @@ interface Scope {
   model_version: string;
 }
 
+interface Range {
+  start: string;
+  end: string;
+}
+
 function OverviewSection({
   http,
-  defaultRange,
+  range,
+  setRange,
   onScope,
 }: {
   http: HttpStart;
-  defaultRange: string;
+  range: Range;
+  setRange: (r: Range) => void;
   onScope: (s: Scope | null) => void; // what the overview shows, for the sections below it
 }) {
-  const [range, setRange] = useState({ start: defaultRange, end: 'now' });
   const [version, setVersion] = useState('');
   const [data, setData] = useState<AttributionReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setRange({ start: defaultRange, end: 'now' }), [defaultRange]);
 
   const latest = useRef(0); // only the newest request may set the report
   const load = useCallback(() => {
@@ -591,38 +587,95 @@ function SessionsToExplore({
   );
 }
 
-function JourneyPatterns() {
+const PATTERN_ROWS = 5;
+
+/** Conversion rate by journey pattern, from the Journeys report with purchase as the conversion. */
+function JourneyPatterns({
+  http,
+  range,
+  onOpenJourneys,
+}: {
+  http: HttpStart;
+  range: Range;
+  onOpenJourneys: () => void;
+}) {
+  const [data, setData] = useState<JourneyReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    let live = true;
+    http
+      .get<JourneyReport>(`${API_BASE}/journeys`, {
+        query: {
+          from: range.start,
+          to: range.end,
+          preset: 'search',
+          mode: 'compressed',
+          conversion: 'purchase',
+          min_searches: 1,
+          top: PATTERN_ROWS,
+        },
+      })
+      .then((r) => live && setData(r))
+      .catch((e) => live && setError(httpErrorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [http, range]);
+
+  const overall = data?.conversion_rate ?? 0;
+  const max = Math.max(overall, ...(data?.patterns ?? []).map((p) => p.rate), 0.01);
   return (
     <Section
       title="Productive or unproductive?"
-      fictional
-      about="Journey sequences, result diversity and observed conversion rates, to spot possible search friction."
+      about="The most common ways sessions went before a purchase or their end, searches and clicks only, and how often each ended in a purchase."
     >
-      <EuiPanel hasBorder>
-        <EuiTitle size="xs">
-          <h3>Observed conversion rate by journey pattern</h3>
-        </EuiTitle>
-        <EuiSpacer size="m" />
-        {PATTERNS.map((p) => (
-          <div key={p.name}>
-            <EuiProgress
-              value={p.rate}
-              max={15}
-              size="m"
-              color={p.rate >= 8 ? 'success' : p.rate >= 5 ? 'subdued' : 'danger'}
-              label={p.name}
-              valueText={`${p.rate}%`}
-            />
-            <EuiText size="xs" color="subdued">
-              {p.sessions.toLocaleString()} sessions
-            </EuiText>
-            <EuiSpacer size="m" />
-          </div>
-        ))}
-        <EuiText size="xs" color="subdued">
-          Differences can reflect customer intent as well as search quality.
-        </EuiText>
-      </EuiPanel>
+      {error && <EuiCallOut color="danger" title={error} />}
+      {data?.conversion_check && <ConversionWarning event="purchase" c={data.conversion_check} />}
+      {/* rates only mean something when some purchases belong to a session */}
+      {data?.conversion_check && data.conversion_check.no_session < data.conversion_check.total && (
+        <EuiPanel hasBorder>
+          <EuiTitle size="xs">
+            <h3>Observed conversion rate by journey pattern</h3>
+          </EuiTitle>
+          <EuiText size="xs" color="subdued">
+            {pctOne(overall)} of {data.eligible.toLocaleString()} sessions with a search ended in a
+            purchase.
+          </EuiText>
+          <EuiSpacer size="m" />
+          {(data.patterns ?? []).map((p) => (
+            <div key={p.path.join('>')}>
+              <EuiFlexGroup justifyContent="spaceBetween" responsive={false} gutterSize="s">
+                <EuiFlexItem grow={false}>
+                  <PathChips path={p.path} />
+                </EuiFlexItem>
+                <EuiFlexItem grow={false}>
+                  <EuiText size="s">
+                    <strong>{pctOne(p.rate)}</strong>
+                  </EuiText>
+                </EuiFlexItem>
+              </EuiFlexGroup>
+              <EuiProgress
+                value={p.rate}
+                max={max}
+                size="m"
+                color={p.rate >= overall ? 'success' : p.rate >= overall / 2 ? 'subdued' : 'danger'}
+              />
+              <EuiText size="xs" color="subdued">
+                {p.sessions.toLocaleString()} sessions
+              </EuiText>
+              <EuiSpacer size="m" />
+            </div>
+          ))}
+          <EuiText size="xs" color="subdued">
+            Green: at or above the overall rate; red: below half of it. Differences can reflect
+            customer intent as well as search quality.{' '}
+            {/* eslint-disable-next-line @elastic/eui/require-href-for-link -- switches tab */}
+            <EuiLink onClick={onOpenJourneys}>More paths in the Journeys tab</EuiLink>
+          </EuiText>
+        </EuiPanel>
+      )}
       <EuiSpacer />
       <EuiText size="s">
         <h4>Questions to investigate</h4>
@@ -690,26 +743,30 @@ export function AttributionView({
   defaultRange,
   onOpenSession,
   onOpenQuery,
+  onOpenJourneys,
 }: {
   http: HttpStart;
   defaultRange: string;
   onOpenSession: (id: string) => void;
   onOpenQuery: (text: string) => void;
+  onOpenJourneys: () => void;
 }) {
   const [scope, setScope] = useState<Scope | null>(null);
+  const [range, setRange] = useState<Range>({ start: defaultRange, end: 'now' });
+  useEffect(() => setRange({ start: defaultRange, end: 'now' }), [defaultRange]);
   return (
     <>
       <EuiCallOut color="warning" iconType="beaker" size="s" title="Partly a preview">
         <p>
           The sections marked Fictional data still show made-up numbers, to show the planned views.
-          The others read the attribution index.
+          The others read the attribution index and your UBI data.
         </p>
       </EuiCallOut>
       <EuiSpacer />
-      <OverviewSection http={http} defaultRange={defaultRange} onScope={setScope} />
+      <OverviewSection http={http} range={range} setRange={setRange} onScope={setScope} />
       <QueryContributionSection http={http} scope={scope} onOpenQuery={onOpenQuery} />
       <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />
-      <JourneyPatterns />
+      <JourneyPatterns http={http} range={range} onOpenJourneys={onOpenJourneys} />
       <Improvement />
     </>
   );
