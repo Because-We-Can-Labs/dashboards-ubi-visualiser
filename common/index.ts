@@ -1470,3 +1470,56 @@ export interface AttributionSessions {
   assisted: AttributionSessionRow[]; // most credit to a search that was not the last one
   friction: AttributionSessionRow[]; // the largest falls in predicted chance
 }
+
+export interface QueryCreditRow {
+  query: string;
+  searches: number; // credited searches of the query
+  last: number; // conversions credited to it by last-search attribution
+  learned: number; // conversions credited to it by the model
+  difference: number; // learned - last
+}
+
+export interface QueryContribution {
+  rows: QueryCreditRow[]; // the largest differences either way, at most the limit
+  queries: number; // distinct queries with credit
+  searches: number; // credited searches read
+  truncated: boolean; // more credited searches than were read
+  unmatched: number; // credited searches whose query_id is not in the queries index
+  single_text: boolean; // every credited search has the same text: no per-query view
+}
+
+/** Credit per query text, last-search against learned; largest differences first. */
+export function queryContribution(
+  docs: Array<Pick<AttributionDoc, 'query_id' | 'credit' | 'last_search_credit'>>,
+  text: Map<string, string>,
+  o: { limit: number; truncated: boolean }
+): QueryContribution {
+  const by = new Map<string, QueryCreditRow>();
+  let unmatched = 0;
+  for (const d of docs) {
+    const q = text.get(d.query_id);
+    if (q === undefined) {
+      unmatched++;
+      continue;
+    }
+    const r = by.get(q) ?? { query: q, searches: 0, last: 0, learned: 0, difference: 0 };
+    r.searches++;
+    r.last += d.last_search_credit;
+    r.learned += d.credit;
+    r.difference = r.learned - r.last;
+    by.set(q, r);
+  }
+  const all = [...by.values()];
+  return {
+    rows: [...all]
+      .sort(
+        (a, b) => Math.abs(b.difference) - Math.abs(a.difference) || a.query.localeCompare(b.query)
+      )
+      .slice(0, o.limit),
+    queries: all.length,
+    searches: docs.length,
+    truncated: o.truncated,
+    unmatched,
+    single_text: all.length === 1 && docs.length - unmatched > 1,
+  };
+}

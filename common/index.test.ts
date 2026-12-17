@@ -40,6 +40,7 @@ import {
   undervaluedClasses,
   sessionAttribution,
   AttributionDoc,
+  queryContribution,
 } from '.';
 
 describe('validateGeneralSettings', () => {
@@ -761,5 +762,50 @@ describe('sessionAttribution', () => {
   it('is null without documents, or when none matches a search of the session', () => {
     expect(sessionAttribution([], searches)).toBeNull();
     expect(sessionAttribution([doc('qx', 'm1', 0.1, 0.2, 1)], searches)).toBeNull();
+  });
+});
+
+describe('queryContribution', () => {
+  const d = (qid: string, credit: number, last: number) => ({
+    query_id: qid,
+    credit,
+    last_search_credit: last,
+  });
+  const text = new Map([
+    ['a1', 'running shoes'],
+    ['a2', 'running shoes'],
+    ['b1', 'nike pegasus'],
+  ]);
+
+  it('sums credit per query text, largest difference either way first', () => {
+    const r = queryContribution(
+      [d('a1', 0.5, 0), d('a2', 0.3, 0), d('b1', 0.3, 1), d('zz', 1, 1)],
+      text,
+      {
+        limit: 10,
+        truncated: false,
+      }
+    );
+    expect(r.rows.map((x) => [x.query, x.searches])).toEqual([
+      ['running shoes', 2],
+      ['nike pegasus', 1],
+    ]);
+    expect(r.rows[0].difference).toBeCloseTo(0.8);
+    expect(r.rows[1].difference).toBeCloseTo(-0.7);
+    expect(r).toMatchObject({ queries: 2, searches: 4, unmatched: 1, single_text: false });
+  });
+
+  it('says when every search has the same text, and keeps to the limit', () => {
+    const same = new Map([
+      ['a1', '[query text unavailable]'],
+      ['a2', '[query text unavailable]'],
+    ]);
+    expect(
+      queryContribution([d('a1', 1, 0), d('a2', 0, 1)], same, { limit: 10, truncated: false })
+        .single_text
+    ).toBe(true);
+    expect(
+      queryContribution([d('a1', 1, 0), d('b1', 0, 1)], text, { limit: 1, truncated: true }).rows
+    ).toHaveLength(1);
   });
 });

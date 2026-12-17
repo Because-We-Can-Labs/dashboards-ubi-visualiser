@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Criteria,
   EuiBadge,
   EuiBasicTable,
   EuiCallOut,
@@ -29,25 +30,14 @@ import {
   AttributionReport,
   AttributionSessionRow,
   AttributionSessions,
+  QueryContribution,
+  QueryCreditRow,
   undervaluedClasses,
 } from '../common';
 import { httpErrorMessage } from './http_error';
 
 // shortcut: the sections below the overview still show the concept's fictional numbers; each is
 // wired to the attribution index in docs/plans/0011-attribution-tab-tasks.md (groups 3 to 6)
-interface QueryRow {
-  query: string;
-  last: number;
-  learned: number;
-}
-const QUERIES: QueryRow[] = [
-  { query: 'running shoes', last: 12, learned: 87 },
-  { query: 'waterproof shoes', last: 8, learned: 54 },
-  { query: 'trail running shoes', last: 25, learned: 49 },
-  { query: 'Nike Pegasus', last: 81, learned: 40 },
-  { query: 'Nike Pegasus GTX', last: 65, learned: 32 },
-];
-
 const PATTERNS = [
   { name: 'Broad search → Refinement → Click', rate: 12.4, sessions: 2500 },
   { name: 'Search → Click → Search → Click', rate: 8.7, sessions: 3000 },
@@ -93,7 +83,6 @@ const EVALUATION = [
 ].map(([traditional, journey]) => ({ traditional, journey }));
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-const signed = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
 function Section({
   title,
@@ -336,41 +325,165 @@ function OverviewSection({
   );
 }
 
-function QueryContribution() {
-  const rows = [...QUERIES].sort((a, b) => b.learned - b.last - (a.learned - a.last));
+const fmtCredit = (v: number) =>
+  v.toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 10 ? 2 : 1 });
+
+/** Credit per query text: last-search against learned, largest differences first. */
+function QueryContributionSection({
+  http,
+  scope,
+  onOpenQuery,
+}: {
+  http: HttpStart;
+  scope: Scope | null;
+  onOpenQuery: (text: string) => void;
+}) {
+  const [data, setData] = useState<QueryContribution | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [table, setTable] = useState<{
+    index: number;
+    size: number;
+    field: keyof QueryCreditRow;
+    direction: 'asc' | 'desc';
+  }>({ index: 0, size: 10, field: 'difference', direction: 'desc' });
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    if (!scope) return;
+    let live = true;
+    http
+      .get<QueryContribution>(`${API_BASE}/attribution/queries`, { query: { ...scope } })
+      .then((r) => live && setData(r))
+      .catch((e) => live && setError(httpErrorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [http, scope]);
+
+  const sorted = [...(data?.rows ?? [])].sort((a, b) => {
+    const x = a[table.field];
+    const y = b[table.field];
+    const c = typeof x === 'number' ? x - (y as number) : String(x).localeCompare(String(y));
+    return table.direction === 'asc' ? c : -c;
+  });
+  const top = data?.rows
+    .filter((x) => x.difference > 0)
+    .sort((a, b) => b.difference - a.difference)[0];
   return (
     <Section
       title="Discover undervalued queries"
-      fictional
-      about="Searches that look unsuccessful on their own but matter in the model's predictions of successful journeys."
+      about="Queries whose searches the model credits more than last-search attribution does: they help journeys that end in a purchase without being the search just before it."
     >
-      <EuiPanel hasBorder>
-        <EuiBasicTable<QueryRow>
-          tableCaption="Queries ranked by learned conversion credit"
-          items={rows}
-          columns={[
-            { field: 'query', name: 'Query' },
-            { field: 'last', name: 'Last search', align: 'right' },
-            { field: 'learned', name: 'ML credit', align: 'right' },
-            {
-              name: 'Difference',
-              align: 'right',
-              render: (r: QueryRow) => (
-                <EuiText size="s" color={r.learned > r.last ? 'success' : 'subdued'}>
-                  <strong>{signed(r.learned - r.last)}</strong>
-                </EuiText>
-              ),
-            },
-          ]}
-        />
-      </EuiPanel>
-      <EuiSpacer />
-      <EuiCallOut color="success" title={`Undervalued discovery query: ${rows[0].query}`}>
-        <p>
-          This query often appears early in successful journeys, even though it rarely immediately
-          precedes a purchase.
-        </p>
-      </EuiCallOut>
+      {error && <EuiCallOut color="danger" title={error} />}
+      {!scope && (
+        <EuiText size="s" color="subdued">
+          Needs attribution data (see the overview).
+        </EuiText>
+      )}
+      {data?.single_text && (
+        <EuiCallOut
+          color="primary"
+          iconType="iInCircle"
+          title="Every credited search has the same query text, so there is no per-query view."
+        >
+          <p>
+            This happens with datasets published without query text. Use the credit by search class
+            above instead.
+          </p>
+        </EuiCallOut>
+      )}
+      {data && !data.single_text && (
+        <>
+          <EuiPanel hasBorder>
+            <EuiBasicTable<QueryCreditRow>
+              tableCaption="Queries ranked by the difference between learned and last-search credit"
+              items={sorted.slice(table.index * table.size, (table.index + 1) * table.size)}
+              noItemsMessage="No credited searches in this range."
+              pagination={{
+                pageIndex: table.index,
+                pageSize: table.size,
+                totalItemCount: sorted.length,
+                pageSizeOptions: [10, 25, 50],
+              }}
+              sorting={{ sort: { field: table.field, direction: table.direction } }}
+              onChange={({ page, sort }: Criteria<QueryCreditRow>) =>
+                setTable((t) => ({
+                  index: page?.index ?? t.index,
+                  size: page?.size ?? t.size,
+                  field: (sort?.field as keyof QueryCreditRow) ?? t.field,
+                  direction: sort?.direction ?? t.direction,
+                }))
+              }
+              columns={[
+                {
+                  field: 'query',
+                  name: 'Query',
+                  sortable: true,
+                  render: (q: string) => (
+                    // eslint-disable-next-line @elastic/eui/require-href-for-link -- switches tab and filter
+                    <EuiLink onClick={() => onOpenQuery(q)} title="Show its searches">
+                      {q || <i>(empty)</i>}
+                    </EuiLink>
+                  ),
+                },
+                { field: 'searches', name: 'Credited searches', sortable: true, align: 'right' },
+                {
+                  field: 'last',
+                  name: 'Last search',
+                  sortable: true,
+                  align: 'right',
+                  render: fmtCredit,
+                },
+                {
+                  field: 'learned',
+                  name: 'ML credit',
+                  sortable: true,
+                  align: 'right',
+                  render: fmtCredit,
+                },
+                {
+                  field: 'difference',
+                  name: 'Difference',
+                  sortable: true,
+                  align: 'right',
+                  render: (v: number) => (
+                    <EuiText size="s" color={v > 0 ? 'success' : 'subdued'}>
+                      <strong>{(v > 0 ? '+' : '') + fmtCredit(v)}</strong>
+                    </EuiText>
+                  ),
+                },
+              ]}
+            />
+            <EuiText size="xs" color="subdued">
+              <p>
+                Credit in converted sessions: 1 per session, so a column adds up to the converted
+                sessions. {data.queries.toLocaleString()} queries with credit
+                {data.rows.length < data.queries &&
+                  `, the ${data.rows.length} largest differences shown`}
+                .
+                {data.truncated &&
+                  ` Only the first ${data.searches.toLocaleString()} credited searches were read: narrow the time range for all of them.`}
+                {data.unmatched > 0 &&
+                  ` ${data.unmatched.toLocaleString()} credited searches have no matching query in the queries index and are left out.`}
+              </p>
+            </EuiText>
+          </EuiPanel>
+          {top && (
+            <>
+              <EuiSpacer />
+              <EuiCallOut
+                color="success"
+                title={`Most undervalued query: ${top.query || '(empty)'}`}
+              >
+                <p>
+                  The model credits it with {fmtCredit(top.learned)} conversions, against{' '}
+                  {fmtCredit(top.last)} when only the last search before a purchase counts.
+                </p>
+              </EuiCallOut>
+            </>
+          )}
+        </>
+      )}
       <EuiSpacer />
       <EuiText size="s">
         <h4>How a search engineer uses this</h4>
@@ -576,10 +689,12 @@ export function AttributionView({
   http,
   defaultRange,
   onOpenSession,
+  onOpenQuery,
 }: {
   http: HttpStart;
   defaultRange: string;
   onOpenSession: (id: string) => void;
+  onOpenQuery: (text: string) => void;
 }) {
   const [scope, setScope] = useState<Scope | null>(null);
   return (
@@ -592,7 +707,7 @@ export function AttributionView({
       </EuiCallOut>
       <EuiSpacer />
       <OverviewSection http={http} defaultRange={defaultRange} onScope={setScope} />
-      <QueryContribution />
+      <QueryContributionSection http={http} scope={scope} onOpenQuery={onOpenQuery} />
       <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />
       <JourneyPatterns />
       <Improvement />

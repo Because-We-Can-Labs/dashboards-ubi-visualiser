@@ -40,14 +40,17 @@ attribution index.
 
 ## 3. Query contribution (concept page 2)
 
-- [ ] **T3.1 Route.** `GET /attribution/queries`: page attribution docs (composite on `query_id`,
-  capped at 50k, cap reported), join `user_query` from the queries index in batches, sum per query.
-- [ ] **T3.2 Table.** Query, searches, last-search credit, learned credit, difference; sortable,
+- [x] **T3.1 Route.** `GET /attribution/queries`: page the credited searches (credit or last-search
+  credit above 0) with `search_after`, capped at 50k and the cap reported; join `user_query` from
+  the queries index in batches of 1000, collapsed on `query_id`; sum per query; the 500 largest
+  differences either way go to the table.
+- [x] **T3.2 Table.** Query, searches, last-search credit, learned credit, difference; sortable,
   paged; default sort by difference. Top row's callout generated from the data.
-- [ ] **T3.3 Links.** Each query opens the Searches tab filtered to it (`public/links.ts`).
-- [ ] **T3.4 No query text.** When every search has the same `user_query`, show the note from the
+- [x] **T3.3 Links.** Each query opens the Searches tab filtered to it (`public/links.ts`).
+- [x] **T3.4 No query text.** When every search has the same `user_query`, show the note from the
   ADR instead of a one-row table.
-- [ ] **T3.5 Performance check.** Time the route on the largest dev index; if it is too slow, raise
+- [ ] **T3.5 Performance check.** (Open: the dev indices are too small to say anything; needs a
+  scored full Coveo import.) Time the route on the largest dev index; if it is too slow, raise
   a schema-version-2 request to copy `user_query` into the document instead of caching here.
 
 ## 4. Session explorer (concept page 3)

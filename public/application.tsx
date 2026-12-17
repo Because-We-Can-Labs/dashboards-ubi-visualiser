@@ -705,7 +705,15 @@ function App({
             />
           )
         ) : view === 'attribution' ? (
-          <AttributionView http={http} defaultRange={defaultRange} onOpenSession={setSession} />
+          <AttributionView
+            http={http}
+            defaultRange={defaultRange}
+            onOpenSession={setSession}
+            onOpenQuery={(text) => {
+              setQDraft(text); // the Searches tab's "Query starts with" filter
+              setView('searches');
+            }}
+          />
         ) : view === 'journeys' ? (
           <JourneysView http={http} defaultRange={defaultRange} onOpenSession={setSession} />
         ) : view === 'diversity' ? (

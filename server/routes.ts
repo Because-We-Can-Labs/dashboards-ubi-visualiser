@@ -56,6 +56,8 @@ import {
   AttributionSessionRow,
   AttributionSessions,
   sessionAttribution,
+  queryContribution,
+  QueryContribution,
   AttributionReport,
   RawJourney,
   discoveryReport,
@@ -768,6 +770,28 @@ export function defineRoutes(router: IRouter) {
       const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
       try {
         return response.ok({ body: await attribution(os, await readIndices(os), request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution/queries`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionQueries(os, ix, request.query) });
       } catch (e) {
         return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
       }
@@ -2111,4 +2135,65 @@ async function attributionSessions(
     ),
     friction: await top({ range: { delta: { lt: 0 } } }, { delta: 'asc' }),
   };
+}
+
+const CREDITED_CAP = 50000; // credited searches read for the query table
+const CREDITED_PAGE = 5000;
+const JOIN_BATCH = 1000;
+const QUERY_ROWS = 500;
+
+/** Credit per query text for one model version: credited searches joined to their user_query. */
+async function attributionQueries(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<QueryContribution> {
+  type Credited = Pick<AttributionDoc, 'query_id' | 'credit' | 'last_search_credit'>;
+  const docs: Credited[] = [];
+  let after: unknown[] | undefined;
+  let total = 0;
+  // only searches with credit either way: the others add nothing to the table
+  const query = {
+    bool: {
+      filter: [
+        { range: { timestamp: { gte: f.from, lte: f.to } } },
+        { term: { model_version: f.model_version } },
+        {
+          bool: {
+            should: [
+              { range: { credit: { gt: 0 } } },
+              { range: { last_search_credit: { gt: 0 } } },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  while (docs.length < CREDITED_CAP) {
+    const page = await searchHits<Credited>(os, ix.attribution, {
+      size: Math.min(CREDITED_PAGE, CREDITED_CAP - docs.length),
+      track_total_hits: true,
+      _source: ['query_id', 'credit', 'last_search_credit'],
+      query,
+      sort: [{ query_id: 'asc' }],
+      ...(after ? { search_after: after } : {}),
+    });
+    total = page.total.value;
+    docs.push(...page.hits.map((h) => h._source));
+    if (page.hits.length === 0 || docs.length >= total) break;
+    after = (page.hits[page.hits.length - 1] as { sort?: unknown[] }).sort;
+  }
+  const text = new Map<string, string>();
+  const ids = [...new Set(docs.map((d) => d.query_id))];
+  for (let i = 0; i < ids.length; i += JOIN_BATCH) {
+    const batch = ids.slice(i, i + JOIN_BATCH);
+    const hits = await searchHits<{ query_id: string; user_query?: string }>(os, ix.queries, {
+      size: batch.length,
+      _source: ['query_id', 'user_query'],
+      query: { terms: { query_id: batch } },
+      collapse: { field: 'query_id' }, // a query_id can be logged more than once
+    });
+    for (const h of hits.hits) text.set(h._source.query_id, h._source.user_query ?? '');
+  }
+  return queryContribution(docs, text, { limit: QUERY_ROWS, truncated: total > docs.length });
 }
