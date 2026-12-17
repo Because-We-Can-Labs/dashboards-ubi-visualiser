@@ -1361,6 +1361,7 @@ export interface AttributionAggs {
   credit: { value: number };
   earlier: { credit: { value: number } };
   multi: { sessions: { value: number } };
+  falls: { doc_count: number };
   classes: {
     buckets: Array<{
       key: string;
@@ -1392,6 +1393,7 @@ export type AttributionReport =
       multi_search_share: number | null; // of converted sessions
       earlier_credit_share: number | null; // credit to searches that were not the last one
       credit_total: number; // equals converted_sessions unless sessions cross the range's edge
+      falls: number; // searches after which the predicted chance fell
       classes: AttributionClass[];
       approximate: boolean;
     };
@@ -1413,6 +1415,7 @@ export function attributionReport(
     multi_search_share: converted ? a.multi.sessions.value / converted : null,
     earlier_credit_share: credit ? a.earlier.credit.value / credit : null,
     credit_total: credit,
+    falls: a.falls.doc_count,
     classes: a.classes.buckets
       .map((b) => ({
         class: b.key,
@@ -1517,7 +1520,10 @@ export interface QueryContribution {
   truncated: boolean; // more credited searches than were read
   unmatched: number; // credited searches whose query_id is not in the queries index
   single_text: boolean; // every credited search has the same text: no per-query view
+  undervalued: number; // queries the model credits with at least one conversion more than last search
 }
+
+export const UNDERVALUED_MIN = 1; // conversions more than last-search credit
 
 /** Credit per query text, last-search against learned; largest differences first. */
 export function queryContribution(
@@ -1552,5 +1558,6 @@ export function queryContribution(
     truncated: o.truncated,
     unmatched,
     single_text: all.length === 1 && docs.length - unmatched > 1,
+    undervalued: all.filter((r) => r.difference >= UNDERVALUED_MIN).length,
   };
 }

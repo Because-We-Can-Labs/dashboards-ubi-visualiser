@@ -78,22 +78,22 @@ attribution index.
 
 ## 6. Actions and diagnostics (concept page 5)
 
-- [ ] **T6.1 Counters that the index supports.** Undervalued queries (learned minus last-search
-  credit above a threshold) and unproductive transitions (searches with a negative delta and high
-  result overlap, overlap from the Diversity definitions). Each counter opens the list it counts.
-- [ ] **T6.2 Counters that need more data.** Categories with insufficient diversity and query
+- [x] **T6.1 Counters that the index supports.** Undervalued queries (learned credit at least one
+  conversion above last-search credit) and searches that lowered the predicted chance (delta < 0).
+  "High result overlap" is left out: it is not in the index. Each card scrolls to its list.
+- [ ] **T6.2 Counters that need more data.** (Waiting on a decision; both cards stay fictional.) Categories with insufficient diversity and query
   clusters with missing discovery: decide whether they are derivable from existing indices; if
   not, drop them from the tab and record why.
-- [ ] **T6.3 Model diagnostics panel.** Show what the producer records in the index `_meta`
+- [ ] **T6.3 Model diagnostics panel.** (Waiting on a decision: it changes the contract.) Show what the producer records in the index `_meta`
   (PR-AUC, calibration, sample sizes, stability, baseline comparison). Needs those keys added to
   the ADR's contract first.
-- [ ] **T6.4 Evaluation table.** Keep as static text.
+- [x] **T6.4 Evaluation table.** Keep as static text.
 
 ## 7. Finish
 
 - [ ] **T7.1 Remove the fictional data** and the preview banner once sections 2–6 are wired; the
   switch label loses "(preview, fictional data)".
-- [ ] **T7.2 README** section for the tab and the index contract, with a screenshot in
+- [ ] **T7.2 README** (section written; screenshot still to add) section for the tab and the index contract, with a screenshot in
   `docs/images`.
 - [ ] **T7.3 ADR 0011 status** → Accepted.
 

@@ -6,7 +6,7 @@
 # Attribution tab: ./dev/load-attribution-fixture.sh http://127.0.0.1:9201 coveo-pilot
 #
 # Hand-computed totals for model fixture-1 (the default, most documents), searches on 2026-12-01:
-#   sessions 4, converted 3 (s1, s2, s4), multi-search conversions 2 (s1, s4),
+#   sessions 4, converted 3 (s1, s2, s4), multi-search conversions 2 (s1, s4), 5 falls,
 #   credit to earlier searches 0.5294 of 3 = 17.6%,
 #   learned share by class: first 39.2%, new_direction 33.3%, refinement 27.5%, repeat 0%;
 #   last-search share: first, new_direction, refinement 33.3% each, repeat 0%.

@@ -43,6 +43,28 @@ no earlier search in the session returned) and overlap with the search before it
 search's position in the session. A product counts as seen when a search returned it. The
 per-session work runs in OpenSearch as a scripted metric, in batches of 1000 sessions.
 
+### Attribution
+
+The **Attribution** tab (off by default, Settings → Features) compares learned conversion credit
+with last-search attribution. It reads `<prefix>_attribution`, one document per search with the
+model's predicted chance of a purchase before and after it and the search's share of its session's
+conversion. An offline model fills that index; the plugin only reads it. The mapping is in
+`dev/load-attribution-fixture.sh`, and [ADR 11](docs/adr/0011-learned-search-attribution.md) is the
+contract. Point an alias with that name at a versioned index.
+
+- **Overview**: search sessions, converted sessions, multi-search conversions, credit to earlier
+  searches and credit by search class, for one model version.
+- **Undervalued queries**: learned against last-search credit per query, each opening its searches.
+- **Sessions to explore**, and in every session's panel the predicted chance after each search with
+  each search's change and credit.
+- **Journey patterns**: conversion rate by the path before a purchase, from the Journeys report.
+- **Actions**: undervalued queries and searches that lowered the predicted chance. Two more cards
+  and the evaluation table are still a preview with fictional numbers, marked as such.
+
+Credit is a statement about a model's predictions, not a causal estimate.
+`dev/load-attribution-fixture.sh <opensearch-url> <prefix>` loads a small synthetic index with
+hand-computed totals, for a look without a model.
+
 ## 2. Judgements and metrics
 
 Each search gets nDCG@k (k defaults to 10, set in Settings → General) against the judgements in
@@ -105,15 +127,15 @@ A plugin only loads on the exact Dashboards version it was built for.
 ## Settings and API keys
 
 Settings live in the `ubi_visualiser_settings` index: one document each for `general`,
-`features`, `indices`, `segments`, `judge` and `api_keys`. Features: which of the Diversity and
-Journeys tabs are shown (Searches and Sessions always are).
+`features`, `indices`, `segments`, `judge` and `api_keys`. Features: which of the Diversity,
+Journeys and Attribution tabs are shown (Searches and Sessions always are).
 
 Upgrading from UBI Search Log (before 1.3): settings were kept in `ubi_search_log_settings`. Any
 section not yet saved in the new index is read from there, so nothing is lost. Once you have
 saved the settings and each API key again, delete the old index: it holds the keys unencrypted.
 
-- Indices: the UBI data prefix, which names the UBI indices `<prefix>_queries`, `<prefix>_events`
-  and the judgements index `<prefix>_judgments` (default `ubi`: the UBI plugin's own names; use an
+- Indices: the UBI data prefix, which names the UBI indices `<prefix>_queries`, `<prefix>_events`,
+  the judgements index `<prefix>_judgments` and the attribution index `<prefix>_attribution` (default `ubi`: the UBI plugin's own names; use an
   alias for indices named otherwise), and the documents index the judge reads result text from,
   with its id field and text fields.
 - Query segments: head / torso / tail. Queries are ranked by how often they were

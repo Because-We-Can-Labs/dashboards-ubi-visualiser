@@ -2063,6 +2063,7 @@ async function attribution(
           },
           aggs: { sessions: { cardinality } },
         },
+        falls: { filter: { range: { delta: { lt: 0 } } } },
         classes: {
           terms: { field: 'class', size: 50 },
           aggs: {

@@ -31,6 +31,7 @@ import {
   AttributionSessionRow,
   AttributionSessions,
   JourneyReport,
+  UNDERVALUED_MIN,
   QueryContribution,
   QueryCreditRow,
   undervaluedClasses,
@@ -40,17 +41,8 @@ import { ConversionWarning, PathChips } from './journeys';
 
 // shortcut: the sections below the overview still show the concept's fictional numbers; each is
 // wired to the attribution index in docs/plans/0011-attribution-tab-tasks.md (groups 3 to 6)
-const ACTIONS = [
-  {
-    n: 87,
-    title: 'Undervalued discovery queries',
-    text: 'Add high-assisted-credit queries to a Quepid relevance evaluation dataset.',
-  },
-  {
-    n: 32,
-    title: 'Unproductive query transitions',
-    text: 'Investigate high result overlap and negative predicted conversion changes.',
-  },
+// shortcut: no data behind these two yet (task T6.2); they stay fictional until it is decided
+const FICTIONAL_ACTIONS = [
   {
     n: 14,
     title: 'Product categories with insufficient diversity',
@@ -75,19 +67,24 @@ const EVALUATION = [
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const pctOne = (v: number) => `${(v * 100).toFixed(1)}%`;
 
+const ATTRIBUTION_QUERIES_ID = 'ubiAttributionQueries';
+const ATTRIBUTION_SESSIONS_ID = 'ubiAttributionSessions';
+
 function Section({
+  id,
   title,
   about,
   fictional,
   children,
 }: {
+  id?: string;
   title: string;
   about: string;
   fictional?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <>
+    <div id={id}>
       <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
         <EuiFlexItem grow={false}>
           <EuiTitle size="s">
@@ -108,7 +105,7 @@ function Section({
       <EuiSpacer size="m" />
       {children}
       <EuiHorizontalRule />
-    </>
+    </div>
   );
 }
 
@@ -252,7 +249,7 @@ function OverviewSection({
   http: HttpStart;
   range: Range;
   setRange: (r: Range) => void;
-  onScope: (s: Scope | null) => void; // what the overview shows, for the sections below it
+  onScope: (s: Scope | null, r: Report | null) => void; // what the overview shows, for below
 }) {
   const [version, setVersion] = useState('');
   const [data, setData] = useState<AttributionReport | null>(null);
@@ -274,7 +271,8 @@ function OverviewSection({
         onScope(
           r.status === 'ok'
             ? { from: range.start, to: range.end, model_version: r.model_version }
-            : null
+            : null,
+          r.status === 'ok' ? r : null
         );
       })
       .catch((e) => call === latest.current && setError(httpErrorMessage(e)))
@@ -329,10 +327,12 @@ function QueryContributionSection({
   http,
   scope,
   onOpenQuery,
+  onLoaded,
 }: {
   http: HttpStart;
   scope: Scope | null;
   onOpenQuery: (text: string) => void;
+  onLoaded: (q: QueryContribution | null) => void;
 }) {
   const [data, setData] = useState<QueryContribution | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -349,12 +349,16 @@ function QueryContributionSection({
     let live = true;
     http
       .get<QueryContribution>(`${API_BASE}/attribution/queries`, { query: { ...scope } })
-      .then((r) => live && setData(r))
+      .then((r) => {
+        if (!live) return;
+        setData(r);
+        onLoaded(r);
+      })
       .catch((e) => live && setError(httpErrorMessage(e)));
     return () => {
       live = false;
     };
-  }, [http, scope]);
+  }, [http, scope, onLoaded]);
 
   const sorted = [...(data?.rows ?? [])].sort((a, b) => {
     const x = a[table.field];
@@ -367,6 +371,7 @@ function QueryContributionSection({
     .sort((a, b) => b.difference - a.difference)[0];
   return (
     <Section
+      id={ATTRIBUTION_QUERIES_ID}
       title="Discover undervalued queries"
       about="Queries whose searches the model credits more than last-search attribution does: they help journeys that end in a purchase without being the search just before it."
     >
@@ -560,6 +565,7 @@ function SessionsToExplore({
 
   return (
     <Section
+      id={ATTRIBUTION_SESSIONS_ID}
       title="Explain a shopping journey"
       about="Sessions where the model's predicted chance of a purchase moved the most. Open one to see its curve and each search's credit."
     >
@@ -693,24 +699,68 @@ function JourneyPatterns({
   );
 }
 
-function Improvement() {
+const goTo = (id: string) =>
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+function Improvement({
+  report,
+  queries,
+}: {
+  report: Report | null;
+  queries: QueryContribution | null;
+}) {
+  const card = (
+    key: string,
+    n: number | string,
+    title: string,
+    text: string,
+    o: { target?: string; fictional?: boolean } = {}
+  ) => (
+    <EuiFlexItem key={key}>
+      <EuiPanel hasBorder>
+        <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
+          <EuiFlexItem grow={false}>
+            <EuiStat title={n} description={title} titleSize="m" titleColor="success" />
+          </EuiFlexItem>
+          {o.fictional && (
+            <EuiFlexItem grow={false}>
+              <EuiBadge color="warning" iconType="beaker">
+                Fictional data
+              </EuiBadge>
+            </EuiFlexItem>
+          )}
+        </EuiFlexGroup>
+        <EuiText size="s" color="subdued">
+          {text}{' '}
+          {o.target && (
+            // eslint-disable-next-line @elastic/eui/require-href-for-link -- scrolls to the list
+            <EuiLink onClick={() => goTo(o.target!)}>Show them</EuiLink>
+          )}
+        </EuiText>
+      </EuiPanel>
+    </EuiFlexItem>
+  );
   return (
     <Section
       title="Turn insights into action"
-      fictional
       about="Attribution should help prioritize search experiments, not just produce another conversion report."
     >
       <EuiFlexGrid columns={2}>
-        {ACTIONS.map((a) => (
-          <EuiFlexItem key={a.title}>
-            <EuiPanel hasBorder>
-              <EuiStat title={a.n} description={a.title} titleSize="m" titleColor="success" />
-              <EuiText size="s" color="subdued">
-                {a.text}
-              </EuiText>
-            </EuiPanel>
-          </EuiFlexItem>
-        ))}
+        {card(
+          'undervalued',
+          queries && !queries.single_text ? queries.undervalued.toLocaleString() : '—',
+          'Undervalued discovery queries',
+          `Credited with at least ${UNDERVALUED_MIN} conversion more by the model than by last-search attribution: candidates for a Quepid relevance case.`,
+          { target: ATTRIBUTION_QUERIES_ID }
+        )}
+        {card(
+          'falls',
+          report ? report.falls.toLocaleString() : '—',
+          'Searches that lowered the predicted chance',
+          'Possible friction: look at their results against the search before.',
+          { target: ATTRIBUTION_SESSIONS_ID }
+        )}
+        {FICTIONAL_ACTIONS.map((a) => card(a.title, a.n, a.title, a.text, { fictional: true }))}
       </EuiFlexGrid>
       <EuiSpacer />
       <EuiPanel hasBorder>
@@ -752,6 +802,13 @@ export function AttributionView({
   onOpenJourneys: () => void;
 }) {
   const [scope, setScope] = useState<Scope | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
+  const [queries, setQueries] = useState<QueryContribution | null>(null);
+  const onScope = useCallback((s: Scope | null, r: Report | null) => {
+    setScope(s);
+    setReport(r);
+    if (!s) setQueries(null);
+  }, []);
   const [range, setRange] = useState<Range>({ start: defaultRange, end: 'now' });
   useEffect(() => setRange({ start: defaultRange, end: 'now' }), [defaultRange]);
   return (
@@ -763,11 +820,16 @@ export function AttributionView({
         </p>
       </EuiCallOut>
       <EuiSpacer />
-      <OverviewSection http={http} range={range} setRange={setRange} onScope={setScope} />
-      <QueryContributionSection http={http} scope={scope} onOpenQuery={onOpenQuery} />
+      <OverviewSection http={http} range={range} setRange={setRange} onScope={onScope} />
+      <QueryContributionSection
+        http={http}
+        scope={scope}
+        onOpenQuery={onOpenQuery}
+        onLoaded={setQueries}
+      />
       <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />
       <JourneyPatterns http={http} range={range} onOpenJourneys={onOpenJourneys} />
-      <Improvement />
+      <Improvement report={report} queries={queries} />
     </>
   );
 }

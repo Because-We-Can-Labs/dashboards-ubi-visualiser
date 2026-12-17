@@ -683,6 +683,7 @@ describe('attribution overview', () => {
     credit: { value: 3 },
     earlier: { credit: { value: 0.5294 } },
     multi: { sessions: { value: 2 } },
+    falls: { doc_count: 5 },
     classes: {
       buckets: [
         { key: 'first', doc_count: 4, credit: { value: 1.1765 }, last: { value: 1 } },
@@ -702,6 +703,7 @@ describe('attribution overview', () => {
       converted_sessions: 3,
       multi_search_conversions: 2,
       credit_total: 3,
+      falls: 5,
       approximate: false,
     });
     expect(r.multi_search_share).toBeCloseTo(2 / 3);
@@ -814,7 +816,17 @@ describe('queryContribution', () => {
     ]);
     expect(r.rows[0].difference).toBeCloseTo(0.8);
     expect(r.rows[1].difference).toBeCloseTo(-0.7);
-    expect(r).toMatchObject({ queries: 2, searches: 4, unmatched: 1, single_text: false });
+    expect(r).toMatchObject({
+      queries: 2,
+      searches: 4,
+      unmatched: 1,
+      single_text: false,
+      undervalued: 0, // +0.8 is under one conversion
+    });
+    expect(
+      queryContribution([d('a1', 1, 0), d('a2', 0.5, 0)], text, { limit: 10, truncated: false })
+        .undervalued
+    ).toBe(1);
   });
 
   it('says when every search has the same text, and keeps to the limit', () => {
