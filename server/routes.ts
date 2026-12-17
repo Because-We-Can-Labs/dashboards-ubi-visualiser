@@ -437,7 +437,10 @@ export function defineRoutes(router: IRouter) {
       try {
         const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
         for (const [id, body] of Object.entries(settings)) {
-          await os.index({ index: SETTINGS_INDEX, id, body, refresh: 'wait_for' });
+          // the settings index maps fields dynamically across sections: a stored indices.attribution
+          // (a name) would clash with features.attribution (a boolean). It follows the prefix anyway.
+          const doc = id === 'indices' ? { ...body, attribution: undefined } : body;
+          await os.index({ index: SETTINGS_INDEX, id, body: doc, refresh: 'wait_for' });
         }
         return response.ok({ body: await settingsResponse(os, settings) });
       } catch (e) {

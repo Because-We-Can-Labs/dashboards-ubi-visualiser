@@ -815,8 +815,8 @@ export function AttributionView({
     <>
       <EuiCallOut color="warning" iconType="beaker" size="s" title="Partly a preview">
         <p>
-          The sections marked Fictional data still show made-up numbers, to show the planned views.
-          The others read the attribution index and your UBI data.
+          The parts marked Fictional data still show made-up numbers, to show the planned views. The
+          rest reads the attribution index and your UBI data.
         </p>
       </EuiCallOut>
       <EuiSpacer />
