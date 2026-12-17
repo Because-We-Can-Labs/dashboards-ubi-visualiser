@@ -35,6 +35,9 @@ import {
   journeyPath,
   journeyReport,
   RawJourney,
+  attributionReport,
+  AttributionAggs,
+  undervaluedClasses,
 } from '.';
 
 describe('validateGeneralSettings', () => {
@@ -208,6 +211,7 @@ describe('validateIndices', () => {
       queries: 'chorus_queries',
       events: 'chorus_events',
       judgments: 'chorus_judgments',
+      attribution: 'chorus_attribution',
     });
     expect(validateIndices({ ...DEFAULT_INDICES, prefix: 'UBI' })).toHaveLength(1);
     expect(validateIndices({ ...DEFAULT_INDICES, prefix: '' })).toHaveLength(1);
@@ -643,5 +647,72 @@ describe('journeys', () => {
     );
     expect([r.eligible, r.tied, r.proxy]).toEqual([2, 1, 1]);
     expect(r.paths.map((p) => p.examples)).toEqual([['a'], ['b']]);
+  });
+});
+
+describe('attribution overview', () => {
+  // the aggregations of dev/attribution-fixture.ndjson, model fixture-1 (hand-computed there)
+  const aggs: AttributionAggs = {
+    sessions: { value: 4 },
+    converted: { value: 3 },
+    credit: { value: 3 },
+    earlier: { credit: { value: 0.5294 } },
+    multi: { sessions: { value: 2 } },
+    classes: {
+      buckets: [
+        { key: 'first', doc_count: 4, credit: { value: 1.1765 }, last: { value: 1 } },
+        { key: 'refinement', doc_count: 2, credit: { value: 0.8235 }, last: { value: 1 } },
+        { key: 'new_direction', doc_count: 2, credit: { value: 1 }, last: { value: 1 } },
+        { key: 'repeat', doc_count: 1, credit: { value: 0 }, last: { value: 0 } },
+      ],
+    },
+  };
+  const o = { index: 'x_attribution', model_version: 'fixture-1', model_versions: ['fixture-1'] };
+
+  it('turns the aggregations into shares', () => {
+    const r = attributionReport(aggs, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect(r).toMatchObject({
+      sessions: 4,
+      converted_sessions: 3,
+      multi_search_conversions: 2,
+      credit_total: 3,
+      approximate: false,
+    });
+    expect(r.multi_search_share).toBeCloseTo(2 / 3);
+    expect(r.earlier_credit_share).toBeCloseTo(0.5294 / 3);
+    expect(r.classes.map((c) => c.class)).toEqual([
+      'first',
+      'new_direction',
+      'refinement',
+      'repeat',
+    ]);
+    expect(r.classes[0].credit_share).toBeCloseTo(1.1765 / 3);
+    expect(r.classes[0].last_share).toBeCloseTo(1 / 3);
+    expect(r.classes.reduce((s, c) => s + c.credit_share, 0)).toBeCloseTo(1);
+  });
+
+  it('has no shares without converted sessions, and says when counts are approximate', () => {
+    const none = {
+      ...aggs,
+      sessions: { value: 50000 },
+      converted: { value: 0 },
+      credit: { value: 0 },
+      classes: { buckets: [] },
+    };
+    const r = attributionReport(none, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect(r.multi_search_share).toBeNull();
+    expect(r.earlier_credit_share).toBeNull();
+    expect(r.approximate).toBe(true);
+  });
+
+  it('names the classes that learned credit favours over last search', () => {
+    const r = attributionReport(aggs, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    const u = undervaluedClasses(r.classes)!;
+    expect(u.classes).toEqual(['first']);
+    expect(u.credit_share).toBeCloseTo(1.1765 / 3);
+    expect(undervaluedClasses(r.classes.filter((c) => c.class === 'repeat'))).toBeNull();
   });
 });

@@ -331,6 +331,7 @@ export interface Indices {
   queries: string;
   events: string;
   judgments: string; // written by you and by the LLM judge
+  attribution: string; // read only: filled by an offline model (ADR 0011)
   // the product catalogue the LLM judge reads each result's text from: the index, the field
   // holding UBI's object id (_id for the document id) and the fields it is shown
   docs_index: string;
@@ -343,6 +344,7 @@ export const ubiIndexNames = (prefix: string) => ({
   queries: `${prefix}_queries`,
   events: `${prefix}_events`,
   judgments: `${prefix}_judgments`,
+  attribution: `${prefix}_attribution`,
 });
 
 export const DEFAULT_INDICES: Indices = {
@@ -1298,5 +1300,107 @@ export function journeyReport(
     proxy: eligible.filter((x) => x.s.proxy).length,
     excluded,
     paths,
+  };
+}
+
+/** One document of the attribution index (ADR 0011); written by an offline model, never here. */
+export interface AttributionDoc {
+  query_id: string;
+  session_id: string;
+  timestamp: string;
+  p_before: number;
+  p_after: number;
+  delta: number;
+  credit: number; // adds up to 1 per converted session
+  last_search_credit: number; // 1 for the last search before the purchase
+  converted: boolean; // a purchase follows this search in its session
+  class: string;
+  model_version: string;
+  schema_version: number;
+}
+
+export const ATTRIBUTION_SCHEMA_VERSION = 1;
+export const ATTRIBUTION_PRECISION = 40000; // cardinality is exact below this many sessions
+
+/** The overview aggregations of one model version, as OpenSearch returns them. */
+export interface AttributionAggs {
+  sessions: { value: number };
+  converted: { value: number };
+  credit: { value: number };
+  earlier: { credit: { value: number } };
+  multi: { sessions: { value: number } };
+  classes: {
+    buckets: Array<{
+      key: string;
+      doc_count: number;
+      credit: { value: number };
+      last: { value: number };
+    }>;
+  };
+}
+
+export interface AttributionClass {
+  class: string;
+  searches: number;
+  credit_share: number; // share of all learned credit
+  last_share: number; // share of all last-search credit
+}
+
+export type AttributionReport =
+  | { status: 'missing' | 'empty'; index: string }
+  | { status: 'unsupported'; index: string; schema_versions: number[] }
+  | {
+      status: 'ok';
+      index: string;
+      model_version: string;
+      model_versions: string[];
+      sessions: number;
+      converted_sessions: number;
+      multi_search_conversions: number;
+      multi_search_share: number | null; // of converted sessions
+      earlier_credit_share: number | null; // credit to searches that were not the last one
+      credit_total: number; // equals converted_sessions unless sessions cross the range's edge
+      classes: AttributionClass[];
+      approximate: boolean;
+    };
+
+/** The overview of one model version from its aggregations. */
+export function attributionReport(
+  a: AttributionAggs,
+  o: { index: string; model_version: string; model_versions: string[] }
+): AttributionReport {
+  const credit = a.credit.value;
+  const converted = Math.round(a.converted.value); // one last search per converted session
+  const last = a.classes.buckets.reduce((s, b) => s + b.last.value, 0);
+  return {
+    status: 'ok',
+    ...o,
+    sessions: a.sessions.value,
+    converted_sessions: converted,
+    multi_search_conversions: a.multi.sessions.value,
+    multi_search_share: converted ? a.multi.sessions.value / converted : null,
+    earlier_credit_share: credit ? a.earlier.credit.value / credit : null,
+    credit_total: credit,
+    classes: a.classes.buckets
+      .map((b) => ({
+        class: b.key,
+        searches: b.doc_count,
+        credit_share: credit ? b.credit.value / credit : 0,
+        last_share: last ? b.last.value / last : 0,
+      }))
+      .sort((x, y) => y.credit_share - x.credit_share || x.class.localeCompare(y.class)),
+    approximate:
+      a.sessions.value > ATTRIBUTION_PRECISION || a.multi.sessions.value > ATTRIBUTION_PRECISION,
+  };
+}
+
+/** The classes that learned attribution credits more than last-search does, or null if none. */
+export function undervaluedClasses(classes: AttributionClass[]) {
+  const up = classes.filter((c) => c.credit_share > c.last_share);
+  if (!up.length) return null;
+  return {
+    classes: up.map((c) => c.class),
+    credit_share: up.reduce((s, c) => s + c.credit_share, 0),
+    last_share: up.reduce((s, c) => s + c.last_share, 0),
   };
 }

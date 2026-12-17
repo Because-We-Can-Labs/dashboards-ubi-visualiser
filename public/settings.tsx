@@ -80,7 +80,7 @@ const INDEX_FIELDS: Array<{ key: keyof Indices; label: string; help: string }> =
   {
     key: 'prefix',
     label: 'UBI data prefix',
-    help: 'The UBI indices are named after it: <prefix>_queries, <prefix>_events and <prefix>_judgments. ubi gives the UBI plugin defaults.',
+    help: 'The UBI indices are named after it: <prefix>_queries, <prefix>_events, <prefix>_judgments and <prefix>_attribution. ubi gives the UBI plugin defaults.',
   },
   {
     key: 'queries',
@@ -96,6 +96,11 @@ const INDEX_FIELDS: Array<{ key: keyof Indices; label: string; help: string }> =
     key: 'judgments',
     label: 'Judgements index',
     help: 'Relevance judgements: written by you and by the LLM judge. Follows the prefix.',
+  },
+  {
+    key: 'attribution',
+    label: 'Attribution index',
+    help: 'Credit per search from an offline attribution model, read by the Attribution tab. Follows the prefix: point an alias with this name at the index the model wrote.',
   },
   {
     key: 'docs_index',
@@ -114,7 +119,7 @@ const INDEX_FIELDS: Array<{ key: keyof Indices; label: string; help: string }> =
   },
 ];
 
-const DERIVED: Array<keyof Indices> = ['queries', 'events', 'judgments']; // from the prefix
+const DERIVED: Array<keyof Indices> = ['queries', 'events', 'judgments', 'attribution']; // from the prefix
 
 function IndicesTab({
   indices,

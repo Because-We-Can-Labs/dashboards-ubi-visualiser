@@ -17,12 +17,15 @@ The plugin does not build, train or run an attribution model. It reads an **attr
 that an offline process outside this repository fills, and shows what is in it. How the numbers are
 produced is that process's business.
 
-The index is the whole contract. Its name is a setting like the other indices (ADR 0008), default
-`ubi_attribution`. One document per search:
+The index is the whole contract. Its name follows the UBI data prefix like the queries and events
+indices: `<prefix>_attribution`, so `ubi_attribution` by default. A producer that writes versioned
+indices points an alias with that name at them, the way the Coveo pilot's `coveo-pilot_queries`
+alias reaches its queries index. One document per search, mapped exactly like this
+(`dynamic: strict`; `dev/load-attribution-fixture.sh` creates it):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `query_id` | keyword | the search, as in the queries index; also the document id |
+| `query_id` | keyword | the search, as in the queries index |
 | `session_id` | keyword | its session |
 | `timestamp` | date | the search's timestamp |
 | `p_before`, `p_after` | float | predicted chance of a later purchase before and after the search |
@@ -42,7 +45,22 @@ The plugin adds, in this order:
 
 The tab is an optional feature like Diversity and Journeys (Settings → Features), off by default.
 When it is on and the index is missing, it says so; it refuses a `schema_version` it does not know.
-With several `model_version` values in the index, it shows one at a time.
+With several `model_version` values in the index, it shows one at a time, by default the one with
+the most searches in the time range. The document `_id` is the producer's choice and never read;
+one index may hold several model versions, so it must include the version.
+
+What the overview counts, over the searches in the time range of one model version:
+
+- **Search sessions**: distinct `session_id`.
+- **Converted sessions**: the sum of `last_search_credit`, one per converted session.
+- **Multi-search conversions**: distinct sessions with a search that has `converted: true` and
+  `last_search_credit: 0`, i.e. two or more searches before the purchase.
+- **Credit to earlier searches**: credit of searches with `last_search_credit: 0`, over all credit.
+- **By class**: each class's share of all credit, against its share of all last-search credit.
+
+Searches are filtered by their own `timestamp`, so a session that crosses the range's edge
+contributes only part of its credit; the tab says so. Distinct counts are exact up to 40,000
+sessions and approximate above, which the tab also says.
 
 ## Not doing now
 

@@ -48,6 +48,11 @@ import {
   journeyReport,
   JourneyReport,
   JOURNEY_PRESETS,
+  ATTRIBUTION_PRECISION,
+  ATTRIBUTION_SCHEMA_VERSION,
+  AttributionAggs,
+  attributionReport,
+  AttributionReport,
   RawJourney,
   discoveryReport,
   DiscoveryResponse,
@@ -388,6 +393,7 @@ export function defineRoutes(router: IRouter) {
             queries: schema.string({ maxLength: 255 }),
             events: schema.string({ maxLength: 255 }),
             judgments: schema.string({ maxLength: 255 }),
+            attribution: schema.string({ maxLength: 255 }),
             docs_index: schema.string({ maxLength: 255 }),
             docs_id_field: schema.string({ maxLength: 255 }),
             docs_fields: schema.string({ maxLength: 1000 }),
@@ -737,6 +743,27 @@ export function defineRoutes(router: IRouter) {
       const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
       try {
         return response.ok({ body: await journeys(os, await readIndices(os), request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution`,
+      validate: {
+        query: schema.object({
+          from: schema.string({ defaultValue: 'now-30d' }),
+          to: schema.string({ defaultValue: 'now' }),
+          model_version: schema.string({ defaultValue: '', maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        return response.ok({ body: await attribution(os, await readIndices(os), request.query) });
       } catch (e) {
         return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
       }
@@ -1923,4 +1950,77 @@ async function explainLtr(
       hits,
     },
   };
+}
+
+/** The attribution overview of one model version over the searches in a time range. */
+async function attribution(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<AttributionReport> {
+  const index = ix.attribution;
+  const inRange = { range: { timestamp: { gte: f.from, lte: f.to } } };
+  let versions: { buckets: Array<{ key: string }> };
+  let schemas: { buckets: Array<{ key: number }> };
+  try {
+    const { body } = await os.search({
+      index,
+      body: {
+        size: 0,
+        query: inRange,
+        aggs: {
+          // most documents first: the default when none is asked for
+          versions: { terms: { field: 'model_version', size: 50 } },
+          schemas: { terms: { field: 'schema_version', size: 10 } },
+        },
+      },
+    });
+    ({ versions, schemas } = body.aggregations);
+  } catch (e) {
+    if (statusOf(e) === 404) return { status: 'missing', index };
+    throw e;
+  }
+  // a pattern matching nothing, or nothing in the range, looks the same: no versions
+  if (!versions.buckets.length) return { status: 'empty', index };
+  const found = schemas.buckets.map((b) => b.key);
+  if (found.some((v) => v !== ATTRIBUTION_SCHEMA_VERSION))
+    return { status: 'unsupported', index, schema_versions: found };
+  const names = versions.buckets.map((b) => b.key);
+  const version = names.includes(f.model_version) ? f.model_version : names[0];
+  const cardinality = { field: 'session_id', precision_threshold: ATTRIBUTION_PRECISION };
+  const { body } = await os.search({
+    index,
+    body: {
+      size: 0,
+      query: { bool: { filter: [inRange, { term: { model_version: version } }] } },
+      aggs: {
+        sessions: { cardinality },
+        converted: { sum: { field: 'last_search_credit' } },
+        credit: { sum: { field: 'credit' } },
+        earlier: {
+          filter: { term: { last_search_credit: 0 } },
+          aggs: { credit: { sum: { field: 'credit' } } },
+        },
+        // a converted session with a search before its last one: 2+ searches before the purchase
+        multi: {
+          filter: {
+            bool: { filter: [{ term: { converted: true } }, { term: { last_search_credit: 0 } }] },
+          },
+          aggs: { sessions: { cardinality } },
+        },
+        classes: {
+          terms: { field: 'class', size: 50 },
+          aggs: {
+            credit: { sum: { field: 'credit' } },
+            last: { sum: { field: 'last_search_credit' } },
+          },
+        },
+      },
+    },
+  });
+  return attributionReport(body.aggregations as AttributionAggs, {
+    index,
+    model_version: version,
+    model_versions: names,
+  });
 }

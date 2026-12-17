@@ -1,0 +1,20 @@
+{"index": {"_id": "fixture-1:s1-q1"}}
+{"query_id": "s1-q1", "session_id": "s1", "timestamp": "2026-12-01T10:00:00Z", "p_before": 0.1, "p_after": 0.25, "delta": 0.15, "credit": 0.1765, "last_search_credit": 0, "converted": true, "class": "first", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s1-q2"}}
+{"query_id": "s1-q2", "session_id": "s1", "timestamp": "2026-12-01T10:01:00Z", "p_before": 0.25, "p_after": 0.55, "delta": 0.3, "credit": 0.3529, "last_search_credit": 0, "converted": true, "class": "refinement", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s1-q3"}}
+{"query_id": "s1-q3", "session_id": "s1", "timestamp": "2026-12-01T10:02:00Z", "p_before": 0.55, "p_after": 0.45, "delta": -0.1, "credit": 0, "last_search_credit": 0, "converted": true, "class": "repeat", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s1-q4"}}
+{"query_id": "s1-q4", "session_id": "s1", "timestamp": "2026-12-01T10:03:00Z", "p_before": 0.45, "p_after": 0.85, "delta": 0.4, "credit": 0.4706, "last_search_credit": 1, "converted": true, "class": "refinement", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s2-q1"}}
+{"query_id": "s2-q1", "session_id": "s2", "timestamp": "2026-12-01T10:10:00Z", "p_before": 0.1, "p_after": 0.6, "delta": 0.5, "credit": 1, "last_search_credit": 1, "converted": true, "class": "first", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s3-q1"}}
+{"query_id": "s3-q1", "session_id": "s3", "timestamp": "2026-12-01T10:20:00Z", "p_before": 0.1, "p_after": 0.05, "delta": -0.05, "credit": 0, "last_search_credit": 0, "converted": false, "class": "first", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s3-q2"}}
+{"query_id": "s3-q2", "session_id": "s3", "timestamp": "2026-12-01T10:21:00Z", "p_before": 0.05, "p_after": 0.02, "delta": -0.03, "credit": 0, "last_search_credit": 0, "converted": false, "class": "new_direction", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s4-q1"}}
+{"query_id": "s4-q1", "session_id": "s4", "timestamp": "2026-12-01T10:30:00Z", "p_before": 0.1, "p_after": 0.08, "delta": -0.02, "credit": 0, "last_search_credit": 0, "converted": true, "class": "first", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-1:s4-q2"}}
+{"query_id": "s4-q2", "session_id": "s4", "timestamp": "2026-12-01T10:31:00Z", "p_before": 0.08, "p_after": 0.07, "delta": -0.01, "credit": 1, "last_search_credit": 1, "converted": true, "class": "new_direction", "model_version": "fixture-1", "schema_version": 1}
+{"index": {"_id": "fixture-0:s5-q1"}}
+{"query_id": "s5-q1", "session_id": "s5", "timestamp": "2026-12-01T10:50:00Z", "p_before": 0.1, "p_after": 0.4, "delta": 0.3, "credit": 1, "last_search_credit": 1, "converted": true, "class": "first", "model_version": "fixture-0", "schema_version": 1}

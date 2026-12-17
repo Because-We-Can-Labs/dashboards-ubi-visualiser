@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  EuiBadge,
   EuiBasicTable,
   EuiCallOut,
   EuiFlexGrid,
@@ -12,30 +14,21 @@ import {
   EuiHorizontalRule,
   EuiPanel,
   EuiProgress,
+  EuiSelect,
   EuiSpacer,
   EuiStat,
+  EuiSuperDatePicker,
   EuiText,
+  EuiTextColor,
   EuiTitle,
 } from '@elastic/eui';
 import { Axis, Chart, LineSeries, Position, ScaleType, Settings } from '@elastic/charts';
+import { HttpStart } from '../../../src/core/public';
+import { API_BASE, AttributionReport, undervaluedClasses } from '../common';
+import { httpErrorMessage } from './http_error';
 
-// shortcut: fictional numbers from the attribution concept, not read from any index; replace with
-// the attribution index (ADR 0011, docs/plans/0011-attribution-tab.md) once a producer fills it
-const OVERVIEW = {
-  sessions: 20000,
-  converted: 1000,
-  multiSearch: 0.64,
-  earlierCredit: 0.42,
-};
-
-const BY_CLASS = [
-  { name: 'Broad discovery', last: 10, learned: 26 },
-  { name: 'Category refinement', last: 15, learned: 27 },
-  { name: 'Attribute refinement', last: 17, learned: 23 },
-  { name: 'Brand / model search', last: 48, learned: 19 },
-  { name: 'Other', last: 10, learned: 5 },
-];
-
+// shortcut: the sections below the overview still show the concept's fictional numbers; each is
+// wired to the attribution index in docs/plans/0011-attribution-tab-tasks.md (groups 3 to 6)
 interface QueryRow {
   query: string;
   last: number;
@@ -129,17 +122,30 @@ const signed = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 function Section({
   title,
   about,
+  fictional,
   children,
 }: {
   title: string;
   about: string;
+  fictional?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <EuiTitle size="s">
-        <h2>{title}</h2>
-      </EuiTitle>
+      <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
+        <EuiFlexItem grow={false}>
+          <EuiTitle size="s">
+            <h2>{title}</h2>
+          </EuiTitle>
+        </EuiFlexItem>
+        {fictional && (
+          <EuiFlexItem grow={false}>
+            <EuiBadge color="warning" iconType="beaker">
+              Fictional data
+            </EuiBadge>
+          </EuiFlexItem>
+        )}
+      </EuiFlexGroup>
       <EuiText size="s" color="subdued">
         <p>{about}</p>
       </EuiText>
@@ -168,89 +174,166 @@ function Bar({
       color={color}
       size="m"
       label={label}
-      valueText={`${value}%`}
+      valueText={`${Math.round(value)}%`}
     />
   );
 }
 
-function Overview() {
+type Report = Extract<AttributionReport, { status: 'ok' }>;
+
+const stat = (title: string, description: string) => (
+  <EuiFlexItem>
+    <EuiPanel hasBorder>
+      <EuiStat title={title} description={description} titleSize="m" />
+    </EuiPanel>
+  </EuiFlexItem>
+);
+
+function Overview({ r }: { r: Report }) {
+  const max = Math.max(50, ...r.classes.flatMap((c) => [c.credit_share * 100, c.last_share * 100]));
+  const up = undervaluedClasses(r.classes);
+  const share = (v: number | null) => (v === null ? '—' : pct(v));
   return (
-    <Section
-      title="Search attribution"
-      about="Which search interactions contribute to successful product discovery, and which deserve investigation?"
-    >
+    <>
       <EuiFlexGrid columns={4}>
-        <EuiFlexItem>
-          <EuiPanel hasBorder>
-            <EuiStat
-              title={OVERVIEW.sessions.toLocaleString()}
-              description="Search sessions"
-              titleSize="m"
-            />
-          </EuiPanel>
-        </EuiFlexItem>
-        <EuiFlexItem>
-          <EuiPanel hasBorder>
-            <EuiStat
-              title={OVERVIEW.converted.toLocaleString()}
-              description="Converted sessions"
-              titleSize="m"
-            />
-          </EuiPanel>
-        </EuiFlexItem>
-        <EuiFlexItem>
-          <EuiPanel hasBorder>
-            <EuiStat
-              title={pct(OVERVIEW.multiSearch)}
-              description="Multi-search conversions"
-              titleSize="m"
-            />
-          </EuiPanel>
-        </EuiFlexItem>
-        <EuiFlexItem>
-          <EuiPanel hasBorder>
-            <EuiStat
-              title={pct(OVERVIEW.earlierCredit)}
-              description="Credit to earlier searches"
-              titleSize="m"
-            />
-          </EuiPanel>
-        </EuiFlexItem>
+        {stat(r.sessions.toLocaleString(), 'Search sessions')}
+        {stat(r.converted_sessions.toLocaleString(), 'Converted sessions')}
+        {stat(share(r.multi_search_share), 'Multi-search conversions')}
+        {stat(share(r.earlier_credit_share), 'Credit to earlier searches')}
       </EuiFlexGrid>
       <EuiSpacer />
       <EuiPanel hasBorder>
         <EuiTitle size="xs">
-          <h3>Conversion credit by query type</h3>
+          <h3>Conversion credit by search class</h3>
         </EuiTitle>
         <EuiSpacer size="m" />
-        {BY_CLASS.map((c) => (
-          <EuiFlexGroup key={c.name} alignItems="center" responsive={false}>
+        {r.classes.length === 0 && (
+          <EuiText size="s" color="subdued">
+            No converted sessions in this range.
+          </EuiText>
+        )}
+        {r.classes.map((c) => (
+          <EuiFlexGroup key={c.class} alignItems="center" responsive={false}>
             <EuiFlexItem grow={2}>
-              <EuiText size="s">{c.name}</EuiText>
+              <EuiText size="s">
+                {c.class}
+                <br />
+                <EuiTextColor color="subdued">
+                  <small>
+                    {c.searches.toLocaleString()} {c.searches === 1 ? 'search' : 'searches'}
+                  </small>
+                </EuiTextColor>
+              </EuiText>
             </EuiFlexItem>
             <EuiFlexItem grow={5}>
-              <Bar label="Last search" value={c.last} max={50} color="subdued" />
+              <Bar label="Last search" value={c.last_share * 100} max={max} color="subdued" />
               <EuiSpacer size="xs" />
-              <Bar label="ML attribution" value={c.learned} max={50} color="success" />
+              <Bar label="ML attribution" value={c.credit_share * 100} max={max} color="success" />
               <EuiSpacer size="s" />
             </EuiFlexItem>
           </EuiFlexGroup>
         ))}
       </EuiPanel>
-      <EuiSpacer />
-      <EuiCallOut color="success" title="Discovery is undervalued by last-search attribution">
-        <p>
-          Broad discovery and refinement receive 76% of learned conversion credit, compared with 42%
-          under last-search attribution.
-        </p>
-      </EuiCallOut>
+      {up && (
+        <>
+          <EuiSpacer />
+          <EuiCallOut color="success" title="Undervalued by last-search attribution">
+            <p>
+              {up.classes.join(', ')} {up.classes.length > 1 ? 'receive' : 'receives'}{' '}
+              {pct(up.credit_share)} of learned conversion credit, compared with{' '}
+              {pct(up.last_share)} under last-search attribution.
+            </p>
+          </EuiCallOut>
+        </>
+      )}
       <EuiSpacer size="s" />
       <EuiText size="xs" color="subdued">
         <p>
-          One normalized credit per converted session. Model-derived credit is not a causal
-          estimate. The earlier-search share refers to position in the journey, not query type.
+          Model <strong>{r.model_version}</strong>. One credit per converted session, shared among
+          its searches by how much each raised the predicted chance of a purchase. Model-derived
+          credit is not a causal estimate. Searches are counted by their own time, so a session
+          crossing the range&apos;s edge contributes only part of its credit
+          {Math.abs(r.credit_total - r.converted_sessions) > 0.01 &&
+            ` (here ${r.credit_total.toFixed(1)} credit for ${r.converted_sessions} converted sessions)`}
+          .{r.approximate && ' Session counts above 40,000 are approximate.'}
         </p>
       </EuiText>
+    </>
+  );
+}
+
+const NOT_OK: Record<
+  Exclude<AttributionReport['status'], 'ok'>,
+  (r: AttributionReport) => string
+> = {
+  missing: (r) =>
+    `No attribution index ${r.index}. It is filled by an offline attribution model; point an alias with this name at its index.`,
+  empty: (r) => `${r.index} has no searches in this time range.`,
+  unsupported: (r) =>
+    `${r.index} uses schema version ${
+      r.status === 'unsupported' ? r.schema_versions.join(', ') : ''
+    }; this version of the plugin reads version 1 only.`,
+};
+
+/** The overview, read from the attribution index. */
+function OverviewSection({ http, defaultRange }: { http: HttpStart; defaultRange: string }) {
+  const [range, setRange] = useState({ start: defaultRange, end: 'now' });
+  const [version, setVersion] = useState('');
+  const [data, setData] = useState<AttributionReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setRange({ start: defaultRange, end: 'now' }), [defaultRange]);
+
+  const latest = useRef(0); // only the newest request may set the report
+  const load = useCallback(() => {
+    const call = ++latest.current;
+    setLoading(true);
+    setError(null);
+    http
+      .get<AttributionReport>(`${API_BASE}/attribution`, {
+        query: { from: range.start, to: range.end, model_version: version },
+      })
+      .then((r) => call === latest.current && setData(r))
+      .catch((e) => call === latest.current && setError(httpErrorMessage(e)))
+      .finally(() => call === latest.current && setLoading(false));
+  }, [http, range, version]);
+  useEffect(load, [load]);
+
+  return (
+    <Section
+      title="Search attribution"
+      about="Which search interactions contribute to successful product discovery, and which deserve investigation?"
+    >
+      <EuiFlexGroup wrap gutterSize="s">
+        {data?.status === 'ok' && data.model_versions.length > 1 && (
+          <EuiFlexItem grow={false} style={{ minWidth: 200 }}>
+            <EuiSelect
+              aria-label="Model version"
+              prepend="Model"
+              compressed
+              value={data.model_version}
+              options={data.model_versions.map((v) => ({ value: v, text: v }))}
+              onChange={(e) => setVersion(e.target.value)}
+            />
+          </EuiFlexItem>
+        )}
+        <EuiFlexItem>
+          <EuiSuperDatePicker
+            compressed
+            start={range.start}
+            end={range.end}
+            onTimeChange={({ start, end }) => setRange({ start, end })}
+            onRefresh={load}
+            isLoading={loading}
+          />
+        </EuiFlexItem>
+      </EuiFlexGroup>
+      <EuiSpacer size="m" />
+      {error && <EuiCallOut color="danger" title={error} />}
+      {data && data.status !== 'ok' && (
+        <EuiCallOut color="primary" iconType="iInCircle" title={NOT_OK[data.status](data)} />
+      )}
+      {data?.status === 'ok' && <Overview r={data} />}
     </Section>
   );
 }
@@ -260,6 +343,7 @@ function QueryContribution() {
   return (
     <Section
       title="Discover undervalued queries"
+      fictional
       about="Searches that look unsuccessful on their own but matter in the model's predictions of successful journeys."
     >
       <EuiPanel hasBorder>
@@ -319,6 +403,7 @@ function SessionExplorer() {
   return (
     <Section
       title="Explain a shopping journey"
+      fictional
       about="How the predicted conversion probability changes with each search of one session."
     >
       <EuiPanel hasBorder>
@@ -405,6 +490,7 @@ function JourneyPatterns() {
   return (
     <Section
       title="Productive or unproductive?"
+      fictional
       about="Journey sequences, result diversity and observed conversion rates, to spot possible search friction."
     >
       <EuiPanel hasBorder>
@@ -453,6 +539,7 @@ function Improvement() {
   return (
     <Section
       title="Turn insights into action"
+      fictional
       about="Attribution should help prioritize search experiments, not just produce another conversion report."
     >
       <EuiFlexGrid columns={2}>
@@ -492,18 +579,18 @@ function Improvement() {
   );
 }
 
-/** Preview of the Attribution tab (ADR 0011), on fictional data. */
-export function AttributionView() {
+/** The Attribution tab (ADR 0011): the overview reads the attribution index, the rest is a preview. */
+export function AttributionView({ http, defaultRange }: { http: HttpStart; defaultRange: string }) {
   return (
     <>
-      <EuiCallOut color="warning" iconType="beaker" title="Preview with fictional data">
+      <EuiCallOut color="warning" iconType="beaker" size="s" title="Partly a preview">
         <p>
-          Every number on this tab is made up, to show the planned views. Nothing is read from your
-          indices yet. Credit will come from an attribution index filled by an offline model.
+          The overview reads the attribution index. The sections marked Fictional data still show
+          made-up numbers, to show the planned views.
         </p>
       </EuiCallOut>
       <EuiSpacer />
-      <Overview />
+      <OverviewSection http={http} defaultRange={defaultRange} />
       <QueryContribution />
       <SessionExplorer />
       <JourneyPatterns />
