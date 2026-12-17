@@ -389,6 +389,7 @@ export function defineRoutes(router: IRouter) {
             // literals spelled out: schema.oneOf needs a tuple; validateGeneralSettings checks PAGE_SIZES too
             page_size: schema.oneOf([schema.literal(25), schema.literal(50), schema.literal(100)]),
             ndcg_cutoff: schema.number({ min: 1, max: 100 }),
+            conversion_event: schema.string({ maxLength: 100 }),
           }),
           segments: schema.object({
             head: schema.number(),

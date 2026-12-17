@@ -264,7 +264,7 @@ export function SessionsView({
 
 const pp = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} pp`;
 
-/** The model's chance of a purchase after each search of the session. */
+/** The model's chance of a conversion after each search of the session. */
 function AttributionCurve({ a }: { a: SessionAttribution }) {
   const data = [
     { x: 'Start', p: a.base * 100 },
@@ -273,7 +273,7 @@ function AttributionCurve({ a }: { a: SessionAttribution }) {
   return (
     <>
       <EuiTitle size="xs">
-        <h3>Predicted chance of a purchase</h3>
+        <h3>Predicted chance of a conversion</h3>
       </EuiTitle>
       <EuiText size="xs" color="subdued">
         <p>
@@ -295,7 +295,7 @@ function AttributionCurve({ a }: { a: SessionAttribution }) {
         />
         <LineSeries
           id="p"
-          name="Predicted chance of a purchase"
+          name="Predicted chance of a conversion"
           color="#54B399"
           xScaleType={ScaleType.Ordinal}
           yScaleType={ScaleType.Linear}

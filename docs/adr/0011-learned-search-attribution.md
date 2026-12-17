@@ -31,11 +31,15 @@ alias reaches its queries index. One document per search, mapped exactly like th
 | `p_before`, `p_after` | float | predicted chance of a later purchase before and after the search |
 | `delta` | float | `p_after - p_before`; negative values are shown as friction |
 | `credit` | float | share of the session's conversion given to this search; adds up to 1 per converted session, 0 elsewhere |
-| `last_search_credit` | float | 1 for the last search before the purchase, else 0 |
-| `converted` | boolean | the session has a purchase after this search |
+| `last_search_credit` | float | 1 for the last search before the conversion, else 0 |
+| `converted` | boolean | the session has a conversion after this search |
 | `class` | keyword | the producer's grouping of searches, shown as given |
 | `model_version` | keyword | which model or baseline produced the document |
 | `schema_version` | integer | 1 |
+
+A conversion is an event with the `action_name` set in Settings → General → Conversion event
+(default `purchase`). The index does not record it: the producer must score for the same event,
+and the plugin uses the setting only where it reads events itself (the journey patterns).
 
 The plugin adds, in this order:
 

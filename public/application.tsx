@@ -465,6 +465,7 @@ function App({
   const [range, setRange] = useState({ start: DEFAULT_GENERAL_SETTINGS.default_range, end: 'now' });
   const [page, setPage] = useState({ index: 0, size: DEFAULT_GENERAL_SETTINGS.page_size });
   const [cutoff, setCutoff] = useState(DEFAULT_GENERAL_SETTINGS.ndcg_cutoff);
+  const [conversion, setConversion] = useState(DEFAULT_GENERAL_SETTINGS.conversion_event);
   const [ready, setReady] = useState(false); // list loads once the saved defaults are applied
   const [judgeOn, setJudgeOn] = useState(false);
   const [features, setFeatures] = useState(DEFAULT_FEATURE_SETTINGS);
@@ -476,6 +477,7 @@ function App({
     setDefaultRange(g.default_range);
     setPage({ index: 0, size: g.page_size });
     setCutoff(g.ndcg_cutoff);
+    setConversion(g.conversion_event);
   };
 
   useEffect(() => {
@@ -708,6 +710,7 @@ function App({
           <AttributionView
             http={http}
             defaultRange={defaultRange}
+            conversion={conversion}
             onOpenSession={setSession}
             onOpenQuery={(text) => {
               setQDraft(text); // the Searches tab's "Query starts with" filter

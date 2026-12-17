@@ -47,11 +47,21 @@ describe('validateGeneralSettings', () => {
   it('accepts defaults and date math, rejects the rest', () => {
     expect(validateGeneralSettings(DEFAULT_GENERAL_SETTINGS)).toEqual([]);
     expect(
-      validateGeneralSettings({ default_range: 'now-7d', page_size: 100, ndcg_cutoff: 5 })
+      validateGeneralSettings({
+        default_range: 'now-7d',
+        page_size: 100,
+        ndcg_cutoff: 5,
+        conversion_event: 'apply',
+      })
     ).toEqual([]);
     expect(
-      validateGeneralSettings({ default_range: 'last week', page_size: 7, ndcg_cutoff: 0 })
-    ).toHaveLength(3);
+      validateGeneralSettings({
+        default_range: 'last week',
+        page_size: 7,
+        ndcg_cutoff: 0,
+        conversion_event: 'add to cart',
+      })
+    ).toHaveLength(4);
     expect(validateGeneralSettings({ ...DEFAULT_GENERAL_SETTINGS, ndcg_cutoff: 2.5 })).toHaveLength(
       1
     );

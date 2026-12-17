@@ -329,6 +329,15 @@ function GeneralTab({
           onChange={(e) => set({ ...general, ndcg_cutoff: e.target.valueAsNumber })}
         />
       </EuiFormRow>
+      <EuiFormRow
+        label="Conversion event"
+        helpText="The action_name that counts as a conversion: purchase, apply, download… The Attribution tab's journey patterns use it; the attribution model must be scored for the same event."
+      >
+        <EuiFieldText
+          value={general.conversion_event}
+          onChange={(e) => set({ ...general, conversion_event: e.target.value.trim() })}
+        />
+      </EuiFormRow>
     </EuiForm>
   );
 }

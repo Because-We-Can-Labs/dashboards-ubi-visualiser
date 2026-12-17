@@ -203,7 +203,7 @@ function Overview({ r }: { r: Report }) {
       <EuiText size="xs" color="subdued">
         <p>
           Model <strong>{r.model_version}</strong>. One credit per converted session, shared among
-          its searches by how much each raised the predicted chance of a purchase. Model-derived
+          its searches by how much each raised the predicted chance of a conversion. Model-derived
           credit is not a causal estimate. Searches are counted by their own time, so a session
           crossing the range&apos;s edge contributes only part of its credit
           {Math.abs(r.credit_total - r.converted_sessions) > 0.01 &&
@@ -373,7 +373,7 @@ function QueryContributionSection({
     <Section
       id={ATTRIBUTION_QUERIES_ID}
       title="Discover undervalued queries"
-      about="Queries whose searches the model credits more than last-search attribution does: they help journeys that end in a purchase without being the search just before it."
+      about="Queries whose searches the model credits more than last-search attribution does: they help journeys that end in a conversion without being the search just before it."
     >
       {error && <EuiCallOut color="danger" title={error} />}
       {!scope && (
@@ -478,7 +478,7 @@ function QueryContributionSection({
               >
                 <p>
                   The model credits it with {fmtCredit(top.learned)} conversions, against{' '}
-                  {fmtCredit(top.last)} when only the last search before a purchase counts.
+                  {fmtCredit(top.last)} when only the last search before a conversion counts.
                 </p>
               </EuiCallOut>
             </>
@@ -567,7 +567,7 @@ function SessionsToExplore({
     <Section
       id={ATTRIBUTION_SESSIONS_ID}
       title="Explain a shopping journey"
-      about="Sessions where the model's predicted chance of a purchase moved the most. Open one to see its curve and each search's credit."
+      about="Sessions where the model's predicted chance of a conversion moved the most. Open one to see its curve and each search's credit."
     >
       {error && <EuiCallOut color="danger" title={error} />}
       {!scope && (
@@ -595,14 +595,16 @@ function SessionsToExplore({
 
 const PATTERN_ROWS = 5;
 
-/** Conversion rate by journey pattern, from the Journeys report with purchase as the conversion. */
+/** Conversion rate by journey pattern, from the Journeys report with the configured conversion event. */
 function JourneyPatterns({
   http,
   range,
+  conversion,
   onOpenJourneys,
 }: {
   http: HttpStart;
   range: Range;
+  conversion: string;
   onOpenJourneys: () => void;
 }) {
   const [data, setData] = useState<JourneyReport | null>(null);
@@ -618,7 +620,7 @@ function JourneyPatterns({
           to: range.end,
           preset: 'search',
           mode: 'compressed',
-          conversion: 'purchase',
+          conversion,
           min_searches: 1,
           top: PATTERN_ROWS,
         },
@@ -628,26 +630,26 @@ function JourneyPatterns({
     return () => {
       live = false;
     };
-  }, [http, range]);
+  }, [http, range, conversion]);
 
   const overall = data?.conversion_rate ?? 0;
   const max = Math.max(overall, ...(data?.patterns ?? []).map((p) => p.rate), 0.01);
   return (
     <Section
       title="Productive or unproductive?"
-      about="The most common ways sessions went before a purchase or their end, searches and clicks only, and how often each ended in a purchase."
+      about={`The most common ways sessions went before a conversion (${conversion}, set in Settings) or their end, searches and clicks only, and how often each converted.`}
     >
       {error && <EuiCallOut color="danger" title={error} />}
-      {data?.conversion_check && <ConversionWarning event="purchase" c={data.conversion_check} />}
-      {/* rates only mean something when some purchases belong to a session */}
+      {data?.conversion_check && <ConversionWarning event={conversion} c={data.conversion_check} />}
+      {/* rates only mean something when some conversions belong to a session */}
       {data?.conversion_check && data.conversion_check.no_session < data.conversion_check.total && (
         <EuiPanel hasBorder>
           <EuiTitle size="xs">
             <h3>Observed conversion rate by journey pattern</h3>
           </EuiTitle>
           <EuiText size="xs" color="subdued">
-            {pctOne(overall)} of {data.eligible.toLocaleString()} sessions with a search ended in a
-            purchase.
+            {pctOne(overall)} of {data.eligible.toLocaleString()} sessions with a search ended in{' '}
+            <strong>{conversion}</strong>.
           </EuiText>
           <EuiSpacer size="m" />
           {(data.patterns ?? []).map((p) => (
@@ -791,12 +793,14 @@ function Improvement({
 export function AttributionView({
   http,
   defaultRange,
+  conversion,
   onOpenSession,
   onOpenQuery,
   onOpenJourneys,
 }: {
   http: HttpStart;
   defaultRange: string;
+  conversion: string;
   onOpenSession: (id: string) => void;
   onOpenQuery: (text: string) => void;
   onOpenJourneys: () => void;
@@ -828,7 +832,12 @@ export function AttributionView({
         onLoaded={setQueries}
       />
       <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />
-      <JourneyPatterns http={http} range={range} onOpenJourneys={onOpenJourneys} />
+      <JourneyPatterns
+        http={http}
+        range={range}
+        conversion={conversion}
+        onOpenJourneys={onOpenJourneys}
+      />
       <Improvement report={report} queries={queries} />
     </>
   );

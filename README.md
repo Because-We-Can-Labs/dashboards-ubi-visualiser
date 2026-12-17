@@ -128,7 +128,9 @@ A plugin only loads on the exact Dashboards version it was built for.
 
 Settings live in the `ubi_visualiser_settings` index: one document each for `general`,
 `features`, `indices`, `segments`, `judge` and `api_keys`. Features: which of the Diversity,
-Journeys and Attribution tabs are shown (Searches and Sessions always are).
+Journeys and Attribution tabs are shown (Searches and Sessions always are). General includes the
+conversion event, the `action_name` that counts as a conversion (default `purchase`; for example
+`apply` or `download` outside e-commerce); the Attribution tab's journey patterns use it.
 
 Upgrading from UBI Search Log (before 1.3): settings were kept in `ubi_search_log_settings`. Any
 section not yet saved in the new index is read from there, so nothing is lost. Once you have

@@ -304,12 +304,14 @@ export interface GeneralSettings {
   default_range: string; // start of the default time range, date math like now-30d
   page_size: number; // rows per page the list opens with
   ndcg_cutoff: number; // nDCG counts only the top this many results
+  conversion_event: string; // the action_name that counts as a conversion, e.g. purchase
 }
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   default_range: 'now-30d',
   page_size: 50,
   ndcg_cutoff: 10,
+  conversion_event: 'purchase',
 };
 
 export function validateGeneralSettings(s: GeneralSettings): string[] {
@@ -320,6 +322,8 @@ export function validateGeneralSettings(s: GeneralSettings): string[] {
     errors.push(`rows per page must be one of ${PAGE_SIZES.join(', ')}`);
   if (!Number.isInteger(s.ndcg_cutoff) || s.ndcg_cutoff < 1 || s.ndcg_cutoff > 100)
     errors.push('nDCG cutoff must be a whole number from 1 to 100');
+  if (!/^\S{1,100}$/.test(s.conversion_event))
+    errors.push('conversion event must be one action name, without spaces');
   return errors;
 }
 
