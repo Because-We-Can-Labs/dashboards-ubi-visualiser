@@ -705,7 +705,7 @@ function App({
             />
           )
         ) : view === 'attribution' ? (
-          <AttributionView http={http} defaultRange={defaultRange} />
+          <AttributionView http={http} defaultRange={defaultRange} onOpenSession={setSession} />
         ) : view === 'journeys' ? (
           <JourneysView http={http} defaultRange={defaultRange} onOpenSession={setSession} />
         ) : view === 'diversity' ? (

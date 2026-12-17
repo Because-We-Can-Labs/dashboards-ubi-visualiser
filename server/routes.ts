@@ -52,6 +52,10 @@ import {
   ATTRIBUTION_SCHEMA_VERSION,
   AttributionAggs,
   attributionReport,
+  AttributionDoc,
+  AttributionSessionRow,
+  AttributionSessions,
+  sessionAttribution,
   AttributionReport,
   RawJourney,
   discoveryReport,
@@ -772,6 +776,28 @@ export function defineRoutes(router: IRouter) {
 
   router.get(
     {
+      path: `${API_BASE}/attribution/sessions`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionSessions(os, ix, request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
       path: `${API_BASE}/sessions/{id}`,
       validate: { params: schema.object({ id: schema.string() }) },
     },
@@ -793,12 +819,17 @@ export function defineRoutes(router: IRouter) {
               query: { terms: { query_id: qids } },
             })
           : { total: { value: 0 }, hits: [] };
+        const journey = sessionJourney(
+          queries.hits.map((h) => h._source),
+          events.hits.map((h) => h._source)
+        );
         const result: SessionDetailResponse = {
           session_id: request.params.id,
           truncated: queries.total.value > SESSION_DOCS || events.total.value > SESSION_DOCS,
-          ...sessionJourney(
-            queries.hits.map((h) => h._source),
-            events.hits.map((h) => h._source)
+          ...journey,
+          attribution: sessionAttribution(
+            await sessionAttributionDocs(os, ix, request.params.id),
+            journey.searches
           ),
         };
         return response.ok({ body: result });
@@ -2023,4 +2054,61 @@ async function attribution(
     model_version: version,
     model_versions: names,
   });
+}
+
+/** A session's attribution documents; none while the tab is off or the index doesn't exist. */
+async function sessionAttributionDocs(
+  os: OpenSearchClient,
+  ix: Indices,
+  session: string
+): Promise<AttributionDoc[]> {
+  const features = await readSection<FeatureSettings>(os, 'features', DEFAULT_FEATURE_SETTINGS);
+  if (!features.attribution) return [];
+  try {
+    const hits = await searchHits<AttributionDoc>(os, ix.attribution, {
+      size: SESSION_DOCS,
+      query: { term: { session_id: session } },
+    });
+    return hits.hits.map((h) => h._source);
+  } catch (e) {
+    // the Sessions tab must keep working without an attribution index
+    if (statusOf(e) === 404) return [];
+    throw e;
+  }
+}
+
+const EXPLORE_ROWS = 10;
+
+/** The sessions with most credit to a search before the last, and with the largest falls. */
+async function attributionSessions(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<AttributionSessions> {
+  const scope = [
+    { range: { timestamp: { gte: f.from, lte: f.to } } },
+    { term: { model_version: f.model_version } },
+  ];
+  const top = async (extra: object, sort: object) => {
+    const hits = await searchHits<AttributionDoc>(os, ix.attribution, {
+      size: EXPLORE_ROWS,
+      _source: ['session_id', 'query_id', 'credit', 'delta'],
+      query: { bool: { filter: [...scope, extra] } },
+      sort: [sort, { query_id: 'asc' }],
+      collapse: { field: 'session_id' }, // one row per session: its top search
+    });
+    return hits.hits.map(({ _source: d }): AttributionSessionRow => ({
+      session_id: d.session_id,
+      query_id: d.query_id,
+      credit: d.credit,
+      delta: d.delta,
+    }));
+  };
+  return {
+    assisted: await top(
+      { bool: { filter: [{ term: { last_search_credit: 0 } }, { range: { credit: { gt: 0 } } }] } },
+      { credit: 'desc' }
+    ),
+    friction: await top({ range: { delta: { lt: 0 } } }, { delta: 'asc' }),
+  };
 }

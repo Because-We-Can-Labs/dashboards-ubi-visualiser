@@ -12,6 +12,7 @@ import {
   EuiFlexGroup,
   EuiFlexItem,
   EuiHorizontalRule,
+  EuiLink,
   EuiPanel,
   EuiProgress,
   EuiSelect,
@@ -22,9 +23,14 @@ import {
   EuiTextColor,
   EuiTitle,
 } from '@elastic/eui';
-import { Axis, Chart, LineSeries, Position, ScaleType, Settings } from '@elastic/charts';
 import { HttpStart } from '../../../src/core/public';
-import { API_BASE, AttributionReport, undervaluedClasses } from '../common';
+import {
+  API_BASE,
+  AttributionReport,
+  AttributionSessionRow,
+  AttributionSessions,
+  undervaluedClasses,
+} from '../common';
 import { httpErrorMessage } from './http_error';
 
 // shortcut: the sections below the overview still show the concept's fictional numbers; each is
@@ -41,36 +47,6 @@ const QUERIES: QueryRow[] = [
   { query: 'Nike Pegasus', last: 81, learned: 40 },
   { query: 'Nike Pegasus GTX', last: 65, learned: 32 },
 ];
-
-const SESSION = {
-  start: 0.1,
-  searches: [
-    {
-      query: 'running shoes',
-      what: 'Introduced 20 products • 2 clicks',
-      p: 0.25,
-      credit: 18,
-    },
-    {
-      query: 'waterproof running shoes',
-      what: 'Introduced 12 additional products • 3 clicks',
-      p: 0.55,
-      credit: 35,
-    },
-    {
-      query: 'Nike running shoes',
-      what: 'High overlap with previous results • No clicks',
-      p: 0.45,
-      credit: 0,
-    },
-    {
-      query: 'Nike Pegasus trail GTX',
-      what: '2 product clicks • Later purchase',
-      p: 0.85,
-      credit: 47,
-    },
-  ],
-};
 
 const PATTERNS = [
   { name: 'Broad search → Refinement → Click', rate: 12.4, sessions: 2500 },
@@ -276,7 +252,21 @@ const NOT_OK: Record<
 };
 
 /** The overview, read from the attribution index. */
-function OverviewSection({ http, defaultRange }: { http: HttpStart; defaultRange: string }) {
+interface Scope {
+  from: string;
+  to: string;
+  model_version: string;
+}
+
+function OverviewSection({
+  http,
+  defaultRange,
+  onScope,
+}: {
+  http: HttpStart;
+  defaultRange: string;
+  onScope: (s: Scope | null) => void; // what the overview shows, for the sections below it
+}) {
   const [range, setRange] = useState({ start: defaultRange, end: 'now' });
   const [version, setVersion] = useState('');
   const [data, setData] = useState<AttributionReport | null>(null);
@@ -293,10 +283,18 @@ function OverviewSection({ http, defaultRange }: { http: HttpStart; defaultRange
       .get<AttributionReport>(`${API_BASE}/attribution`, {
         query: { from: range.start, to: range.end, model_version: version },
       })
-      .then((r) => call === latest.current && setData(r))
+      .then((r) => {
+        if (call !== latest.current) return;
+        setData(r);
+        onScope(
+          r.status === 'ok'
+            ? { from: range.start, to: range.end, model_version: r.model_version }
+            : null
+        );
+      })
       .catch((e) => call === latest.current && setError(httpErrorMessage(e)))
       .finally(() => call === latest.current && setLoading(false));
-  }, [http, range, version]);
+  }, [http, range, version, onScope]);
   useEffect(load, [load]);
 
   return (
@@ -395,93 +393,87 @@ function QueryContribution() {
   );
 }
 
-function SessionExplorer() {
-  const points = [
-    { x: 'Start', p: SESSION.start * 100 },
-    ...SESSION.searches.map((s, i) => ({ x: `Q${i + 1}`, p: s.p * 100 })),
-  ];
+/** Sessions worth opening: where the model credits an earlier search, and where it drops. */
+function SessionsToExplore({
+  http,
+  scope,
+  onOpenSession,
+}: {
+  http: HttpStart;
+  scope: Scope | null;
+  onOpenSession: (id: string) => void;
+}) {
+  const [data, setData] = useState<AttributionSessions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    if (!scope) return;
+    let live = true;
+    http
+      .get<AttributionSessions>(`${API_BASE}/attribution/sessions`, { query: { ...scope } })
+      .then((r) => live && setData(r))
+      .catch((e) => live && setError(httpErrorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [http, scope]);
+
+  const list = (
+    title: string,
+    rows: AttributionSessionRow[],
+    value: (r: AttributionSessionRow) => string
+  ) => (
+    <EuiFlexItem>
+      <EuiPanel hasBorder>
+        <EuiTitle size="xs">
+          <h3>{title}</h3>
+        </EuiTitle>
+        <EuiSpacer size="s" />
+        <EuiBasicTable<AttributionSessionRow>
+          tableCaption={title}
+          items={rows}
+          noItemsMessage="None in this range."
+          columns={[
+            {
+              name: 'Session',
+              render: (r: AttributionSessionRow) => (
+                // eslint-disable-next-line @elastic/eui/require-href-for-link -- opens the session panel
+                <EuiLink onClick={() => onOpenSession(r.session_id)}>{r.session_id}</EuiLink>
+              ),
+            },
+            { name: 'Value', align: 'right', render: value },
+          ]}
+        />
+      </EuiPanel>
+    </EuiFlexItem>
+  );
+
   return (
     <Section
       title="Explain a shopping journey"
-      fictional
-      about="How the predicted conversion probability changes with each search of one session."
+      about="Sessions where the model's predicted chance of a purchase moved the most. Open one to see its curve and each search's credit."
     >
-      <EuiPanel hasBorder>
-        <EuiFlexGroup justifyContent="spaceBetween" responsive={false}>
-          <EuiFlexItem grow={false}>
-            <EuiTitle size="xs">
-              <h3>Session explorer</h3>
-            </EuiTitle>
-            <EuiText size="s" color="subdued">
-              4 searches • 7 product clicks • 1 purchase
-            </EuiText>
-          </EuiFlexItem>
-          <EuiFlexItem grow={false}>
-            <EuiText size="s" color="success">
-              <strong>PURCHASED</strong>
-            </EuiText>
-          </EuiFlexItem>
+      {error && <EuiCallOut color="danger" title={error} />}
+      {!scope && (
+        <EuiText size="s" color="subdued">
+          Needs attribution data (see the overview).
+        </EuiText>
+      )}
+      {data && (
+        <EuiFlexGroup>
+          {list(
+            'Most credit to a search before the last',
+            data.assisted,
+            (r) => `${Math.round(r.credit * 100)}% credit`
+          )}
+          {list(
+            'Largest drops in predicted chance',
+            data.friction,
+            (r) => `${Math.round(r.delta * 100)} pp`
+          )}
         </EuiFlexGroup>
-        <EuiSpacer size="m" />
-        <Chart size={{ height: 240 }}>
-          <Settings showLegend={false} />
-          <Axis id="x" position={Position.Bottom} />
-          <Axis
-            id="y"
-            position={Position.Left}
-            title="Predicted conversion probability"
-            domain={{ min: 0, max: 100 }}
-            tickFormat={(v) => `${v}%`}
-          />
-          <LineSeries
-            id="p"
-            name="Predicted conversion probability"
-            color="#54B399"
-            xScaleType={ScaleType.Ordinal}
-            yScaleType={ScaleType.Linear}
-            xAccessor="x"
-            yAccessors={['p']}
-            data={points}
-          />
-        </Chart>
-      </EuiPanel>
-      <EuiSpacer size="m" />
-      {SESSION.searches.map((s, i) => {
-        const delta = Math.round((s.p - (i ? SESSION.searches[i - 1].p : SESSION.start)) * 100);
-        return (
-          <EuiPanel hasBorder paddingSize="s" key={s.query} style={{ marginBottom: 8 }}>
-            <EuiFlexGroup alignItems="center" responsive={false}>
-              <EuiFlexItem grow={false}>
-                <EuiText size="s" color="subdued">
-                  <strong>{i + 1}</strong>
-                </EuiText>
-              </EuiFlexItem>
-              <EuiFlexItem>
-                <EuiText size="s">
-                  <strong>{s.query}</strong>
-                  <br />
-                  <span style={{ color: 'inherit' }}>{s.what}</span>
-                  <br />
-                  Allocated conversion credit: {s.credit}%
-                </EuiText>
-              </EuiFlexItem>
-              <EuiFlexItem grow={false}>
-                <EuiText color={delta < 0 ? 'danger' : 'success'}>
-                  <strong>{signed(delta)} pp</strong>
-                </EuiText>
-              </EuiFlexItem>
-            </EuiFlexGroup>
-          </EuiPanel>
-        );
-      })}
-      <EuiSpacer size="s" />
-      <EuiCallOut color="success" title="What this reveals">
-        <p>
-          The second search looks useful even though the purchase follows the fourth. The third is
-          worth investigating as possible friction. Positive probability changes allocate credit;
-          negative changes are shown separately.
-        </p>
-      </EuiCallOut>
+      )}
     </Section>
   );
 }
@@ -579,20 +571,29 @@ function Improvement() {
   );
 }
 
-/** The Attribution tab (ADR 0011): the overview reads the attribution index, the rest is a preview. */
-export function AttributionView({ http, defaultRange }: { http: HttpStart; defaultRange: string }) {
+/** The Attribution tab (ADR 0011): partly read from the attribution index, partly a preview. */
+export function AttributionView({
+  http,
+  defaultRange,
+  onOpenSession,
+}: {
+  http: HttpStart;
+  defaultRange: string;
+  onOpenSession: (id: string) => void;
+}) {
+  const [scope, setScope] = useState<Scope | null>(null);
   return (
     <>
       <EuiCallOut color="warning" iconType="beaker" size="s" title="Partly a preview">
         <p>
-          The overview reads the attribution index. The sections marked Fictional data still show
-          made-up numbers, to show the planned views.
+          The sections marked Fictional data still show made-up numbers, to show the planned views.
+          The others read the attribution index.
         </p>
       </EuiCallOut>
       <EuiSpacer />
-      <OverviewSection http={http} defaultRange={defaultRange} />
+      <OverviewSection http={http} defaultRange={defaultRange} onScope={setScope} />
       <QueryContribution />
-      <SessionExplorer />
+      <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />
       <JourneyPatterns />
       <Improvement />
     </>

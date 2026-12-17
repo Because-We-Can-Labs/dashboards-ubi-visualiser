@@ -38,6 +38,8 @@ import {
   attributionReport,
   AttributionAggs,
   undervaluedClasses,
+  sessionAttribution,
+  AttributionDoc,
 } from '.';
 
 describe('validateGeneralSettings', () => {
@@ -714,5 +716,50 @@ describe('attribution overview', () => {
     expect(u.classes).toEqual(['first']);
     expect(u.credit_share).toBeCloseTo(1.1765 / 3);
     expect(undervaluedClasses(r.classes.filter((c) => c.class === 'repeat'))).toBeNull();
+  });
+});
+
+describe('sessionAttribution', () => {
+  const doc = (qid: string, v: string, before: number, after: number, credit: number) =>
+    ({
+      query_id: qid,
+      session_id: 's1',
+      timestamp: '2026-12-01T10:00:00Z',
+      p_before: before,
+      p_after: after,
+      delta: after - before,
+      credit,
+      last_search_credit: 0,
+      converted: true,
+      class: 'first',
+      model_version: v,
+      schema_version: 1,
+    }) as AttributionDoc;
+  const searches = [
+    { n: 1, query_id: 'q1' },
+    { n: 2, query_id: 'q2' },
+  ];
+
+  it('orders the points by search and keeps the model version with most documents', () => {
+    const a = sessionAttribution(
+      [
+        doc('q2', 'm1', 0.25, 0.55, 0.67),
+        doc('q1', 'm1', 0.1, 0.25, 0.33),
+        doc('q1', 'm0', 0.1, 0.2, 1),
+      ],
+      searches
+    )!;
+    expect(a.model_version).toBe('m1');
+    expect(a.model_versions).toEqual(['m1', 'm0']);
+    expect(a.base).toBe(0.1);
+    expect(a.points.map((p) => [p.n, p.p_after])).toEqual([
+      [1, 0.25],
+      [2, 0.55],
+    ]);
+  });
+
+  it('is null without documents, or when none matches a search of the session', () => {
+    expect(sessionAttribution([], searches)).toBeNull();
+    expect(sessionAttribution([doc('qx', 'm1', 0.1, 0.2, 1)], searches)).toBeNull();
   });
 });

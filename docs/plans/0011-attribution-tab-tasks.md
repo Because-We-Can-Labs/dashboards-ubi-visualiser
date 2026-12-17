@@ -52,15 +52,17 @@ attribution index.
 
 ## 4. Session explorer (concept page 3)
 
-- [ ] **T4.1 Session route.** `GET /sessions/{id}` also returns the session's attribution docs keyed
-  by `query_id` (one terms query on `session_id`, capped like the panel).
-- [ ] **T4.2 Curve in the session panel.** Probability chart (start + one point per search) in
+- [x] **T4.1 Session route.** `GET /sessions/{id}` also returns the session's attribution, matched to
+  its searches by `query_id` (a repeated id goes to its first search), for the model version with
+  most documents in the session. Skipped while the tab is off; no index means no attribution.
+- [x] **T4.2 Curve in the session panel.** Probability chart (start + one point per search) in
   `public/sessions.tsx`; nothing drawn when the session has no attribution docs.
-- [ ] **T4.3 Per-search rows.** Delta in pp (negative in the danger colour) and credit on each search
+- [x] **T4.3 Per-search rows.** Delta in pp (negative in the danger colour) and credit on each search
   of the session timeline.
-- [ ] **T4.4 Example in the tab.** Replace the fictional session in the Attribution tab with a link
+- [x] **T4.4 Example in the tab.** Replace the fictional session in the Attribution tab with a link
   list of sessions to explore (largest credit to an earlier search, largest negative delta), each
-  opening the session panel.
+  opening the session panel. One row per session (`GET /attribution/sessions`, collapsed on
+  `session_id`), for the overview's range and model version.
 
 ## 5. Journey patterns (concept page 4)
 

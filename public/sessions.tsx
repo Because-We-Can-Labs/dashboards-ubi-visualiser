@@ -21,14 +21,17 @@ import {
   EuiStat,
   EuiSuperDatePicker,
   EuiText,
+  EuiTextColor,
   EuiTitle,
 } from '@elastic/eui';
+import { Axis, Chart, LineSeries, Position, ScaleType, Settings } from '@elastic/charts';
 import { HttpStart } from '../../../src/core/public';
 import {
   API_BASE,
   PAGE_SIZES,
   SessionDetailResponse,
   SessionListResponse,
+  SessionAttribution,
   SessionRow,
   SessionSort,
   TimelineItem,
@@ -259,6 +262,53 @@ export function SessionsView({
   );
 }
 
+const pp = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} pp`;
+
+/** The model's chance of a purchase after each search of the session. */
+function AttributionCurve({ a }: { a: SessionAttribution }) {
+  const data = [
+    { x: 'Start', p: a.base * 100 },
+    ...a.points.map((p) => ({ x: `#${p.n}`, p: p.p_after * 100 })),
+  ];
+  return (
+    <>
+      <EuiTitle size="xs">
+        <h3>Predicted chance of a purchase</h3>
+      </EuiTitle>
+      <EuiText size="xs" color="subdued">
+        <p>
+          After each search, from attribution model <strong>{a.model_version}</strong>
+          {a.model_versions.length > 1 &&
+            ` (the version with most searches here; ${a.model_versions.length - 1} more in the index)`}
+          . A search&apos;s credit is its share of the rises; falls are shown, never credited. Not a
+          causal estimate.
+        </p>
+      </EuiText>
+      <Chart size={{ height: 200 }}>
+        <Settings showLegend={false} />
+        <Axis id="x" position={Position.Bottom} />
+        <Axis
+          id="y"
+          position={Position.Left}
+          domain={{ min: 0, max: 100 }}
+          tickFormat={(v) => `${v}%`}
+        />
+        <LineSeries
+          id="p"
+          name="Predicted chance of a purchase"
+          color="#54B399"
+          xScaleType={ScaleType.Ordinal}
+          yScaleType={ScaleType.Linear}
+          xAccessor="x"
+          yAccessors={['p']}
+          data={data}
+        />
+      </Chart>
+      <EuiSpacer />
+    </>
+  );
+}
+
 function SessionFlyout({
   http,
   id,
@@ -329,6 +379,27 @@ function SessionFlyout({
         ),
     },
     { field: 'search', name: 'Search #', render: searchLink },
+    ...(d?.attribution
+      ? [
+          {
+            name: 'Attribution',
+            render: (t: TimelineItem) => {
+              const p =
+                t.action === 'search' ? d.attribution!.points.find((x) => x.n === t.search) : null;
+              return p ? (
+                <span>
+                  <EuiTextColor color={p.delta < 0 ? 'danger' : 'success'}>
+                    <strong>{pp(p.delta)}</strong>
+                  </EuiTextColor>{' '}
+                  · credit {Math.round(p.credit * 100)}%
+                </span>
+              ) : (
+                ''
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -375,6 +446,7 @@ function SessionFlyout({
               </EuiFlexItem>
             </EuiFlexGroup>
             <EuiSpacer />
+            {d.attribution && <AttributionCurve a={d.attribution} />}
             <EuiTitle size="xs">
               <h3>
                 Timeline{' '}

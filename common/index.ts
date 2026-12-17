@@ -833,6 +833,7 @@ export interface SessionJourney {
 export interface SessionDetailResponse extends SessionJourney {
   session_id: string;
   truncated: boolean; // more docs than were read
+  attribution: SessionAttribution | null; // null: feature off, no index or nothing for the session
 }
 
 const objectOf = (e: SessionEvent) => e.event_attributes?.object?.object_id;
@@ -1403,4 +1404,69 @@ export function undervaluedClasses(classes: AttributionClass[]) {
     credit_share: up.reduce((s, c) => s + c.credit_share, 0),
     last_share: up.reduce((s, c) => s + c.last_share, 0),
   };
+}
+
+/** One search of a session as an attribution model scored it. */
+export interface AttributionPoint {
+  n: number; // the search's order in the session
+  query_id: string;
+  p_after: number;
+  delta: number;
+  credit: number;
+}
+
+export interface SessionAttribution {
+  model_version: string;
+  model_versions: string[];
+  base: number; // the chance before the first scored search
+  points: AttributionPoint[];
+}
+
+/**
+ * A session's attribution documents matched to its searches by query_id, for one model version:
+ * the one with the most documents in the session (ties by name). Documents of searches the
+ * session panel did not read are left out.
+ */
+export function sessionAttribution(
+  docs: AttributionDoc[],
+  searches: Array<Pick<JourneySearch, 'n' | 'query_id'>>
+): SessionAttribution | null {
+  const count = new Map<string, number>();
+  for (const d of docs) count.set(d.model_version, (count.get(d.model_version) ?? 0) + 1);
+  const versions = [...count.keys()].sort(
+    (a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b)
+  );
+  if (!versions.length) return null;
+  const nOf = new Map<string, number>();
+  for (const s of searches) if (!nOf.has(s.query_id)) nOf.set(s.query_id, s.n); // a repeated id: its first search
+  const mine = docs
+    .filter((d) => d.model_version === versions[0] && nOf.has(d.query_id))
+    .map((d) => ({ d, n: nOf.get(d.query_id)! }))
+    .sort((a, b) => a.n - b.n);
+  if (!mine.length) return null;
+  return {
+    model_version: versions[0],
+    model_versions: versions,
+    base: mine[0].d.p_before,
+    points: mine.map(({ d, n }) => ({
+      n,
+      query_id: d.query_id,
+      p_after: d.p_after,
+      delta: d.delta,
+      credit: d.credit,
+    })),
+  };
+}
+
+/** A search worth a look, with its session. */
+export interface AttributionSessionRow {
+  session_id: string;
+  query_id: string;
+  credit: number;
+  delta: number;
+}
+
+export interface AttributionSessions {
+  assisted: AttributionSessionRow[]; // most credit to a search that was not the last one
+  friction: AttributionSessionRow[]; // the largest falls in predicted chance
 }
