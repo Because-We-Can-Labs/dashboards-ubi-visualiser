@@ -1504,6 +1504,20 @@ export interface AttributionSessionRow {
   delta: number;
 }
 
+/** A converted session where a query helped without being the last search. */
+export interface AttributionExample {
+  session_id: string;
+  credit: number; // the query's search's share of the session's conversion
+  last_query: string | null; // the search just before the conversion; null when unknown
+}
+
+export interface AttributionExamples {
+  query: string;
+  sessions: number; // all such sessions in range, of which rows are the most credited
+  rows: AttributionExample[];
+  truncated: boolean; // the query had more searches than were looked up
+}
+
 export interface AttributionSessions {
   assisted: AttributionSessionRow[]; // most credit to a search that was not the last one
   friction: AttributionSessionRow[]; // the largest falls in predicted chance

@@ -9,6 +9,7 @@ import {
   EuiAccordion,
   EuiBadge,
   EuiBasicTable,
+  EuiButtonEmpty,
   EuiCallOut,
   EuiFlexGrid,
   EuiFlexGroup,
@@ -31,6 +32,8 @@ import {
   AttributionReport,
   AttributionSessionRow,
   AttributionSessions,
+  AttributionExample,
+  AttributionExamples,
   JourneyReport,
   UNDERVALUED_MIN,
   QueryContribution,
@@ -324,17 +327,107 @@ const fmtCredit = (v: number) =>
   v.toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 10 ? 2 : 1 });
 
 /** Credit per query text: last-search against learned, largest differences first. */
+/** Converted sessions where one query helped without being the last search. */
+function QueryExamples({
+  http,
+  scope,
+  query,
+  onOpenSession,
+  onClose,
+}: {
+  http: HttpStart;
+  scope: Scope;
+  query: string;
+  onOpenSession: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [data, setData] = useState<AttributionExamples | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    let live = true;
+    http
+      .get<AttributionExamples>(`${API_BASE}/attribution/examples`, {
+        query: { ...scope, query },
+      })
+      .then((r) => live && setData(r))
+      .catch((e) => live && setError(httpErrorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [http, scope, query]);
+  return (
+    <EuiPanel hasBorder>
+      <EuiFlexGroup justifyContent="spaceBetween" responsive={false} alignItems="center">
+        <EuiFlexItem grow={false}>
+          <EuiTitle size="xs">
+            <h3>Sessions where “{query || '(empty)'}” helped without being the last search</h3>
+          </EuiTitle>
+        </EuiFlexItem>
+        <EuiFlexItem grow={false}>
+          <EuiButtonEmpty size="s" iconType="cross" onClick={onClose}>
+            Close
+          </EuiButtonEmpty>
+        </EuiFlexItem>
+      </EuiFlexGroup>
+      <EuiText size="s" color="subdued">
+        <p>
+          {data
+            ? `${data.sessions.toLocaleString()} converted sessions searched it earlier and got credit for it; the ${data.rows.length} where it got the most are shown. Open one to see its whole journey.`
+            : 'Loading…'}
+          {data?.truncated &&
+            ' This query has many searches: only the first 10,000 were looked at, so the count is low.'}
+        </p>
+      </EuiText>
+      {error && <EuiCallOut color="danger" title={error} />}
+      {data && (
+        <EuiBasicTable<AttributionExample>
+          tableCaption={`Example sessions for ${query}`}
+          items={data.rows}
+          noItemsMessage="None in this range: the query was never credited without being the last search."
+          columns={[
+            {
+              field: 'session_id',
+              name: 'Session',
+              render: (id: string) => (
+                // eslint-disable-next-line @elastic/eui/require-href-for-link -- opens the panel
+                <EuiLink onClick={() => onOpenSession(id)}>{id}</EuiLink>
+              ),
+            },
+            {
+              field: 'credit',
+              name: `Credit to “${query}”`,
+              align: 'right',
+              render: (v: number) => `${Math.round(v * 100)}%`,
+            },
+            {
+              field: 'last_query',
+              name: 'Last search before the conversion',
+              render: (q: string | null) =>
+                q === null ? <EuiTextColor color="subdued">unknown</EuiTextColor> : q,
+            },
+          ]}
+        />
+      )}
+    </EuiPanel>
+  );
+}
+
 function QueryContributionSection({
   http,
   scope,
   onOpenQuery,
+  onOpenSession,
   onLoaded,
 }: {
   http: HttpStart;
   scope: Scope | null;
   onOpenQuery: (text: string) => void;
+  onOpenSession: (id: string) => void;
   onLoaded: (q: QueryContribution | null) => void;
 }) {
+  const [picked, setPicked] = useState<string | null>(null);
   const [data, setData] = useState<QueryContribution | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [table, setTable] = useState<{
@@ -346,6 +439,7 @@ function QueryContributionSection({
   useEffect(() => {
     setData(null);
     setError(null);
+    setPicked(null);
     if (!scope) return;
     let live = true;
     http
@@ -454,6 +548,15 @@ function QueryContributionSection({
                     </EuiText>
                   ),
                 },
+                {
+                  name: 'Examples',
+                  align: 'right',
+                  render: (r: QueryCreditRow) =>
+                    r.learned > r.last ? (
+                      // eslint-disable-next-line @elastic/eui/require-href-for-link -- shows a list below
+                      <EuiLink onClick={() => setPicked(r.query)}>Show sessions</EuiLink>
+                    ) : null,
+                },
               ]}
             />
             <EuiText size="xs" color="subdued">
@@ -470,6 +573,18 @@ function QueryContributionSection({
               </p>
             </EuiText>
           </EuiPanel>
+          {picked !== null && scope && (
+            <>
+              <EuiSpacer />
+              <QueryExamples
+                http={http}
+                scope={scope}
+                query={picked}
+                onOpenSession={onOpenSession}
+                onClose={() => setPicked(null)}
+              />
+            </>
+          )}
           {top && (
             <>
               <EuiSpacer />
@@ -881,6 +996,7 @@ export function AttributionView({
         http={http}
         scope={scope}
         onOpenQuery={onOpenQuery}
+        onOpenSession={onOpenSession}
         onLoaded={setQueries}
       />
       <SessionsToExplore http={http} scope={scope} onOpenSession={onOpenSession} />

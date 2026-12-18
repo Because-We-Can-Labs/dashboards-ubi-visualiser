@@ -54,6 +54,7 @@ import {
   attributionReport,
   AttributionDoc,
   AttributionSessionRow,
+  AttributionExamples,
   AttributionSessions,
   sessionAttribution,
   queryContribution,
@@ -818,6 +819,29 @@ export function defineRoutes(router: IRouter) {
       try {
         const ix = await readIndices(os);
         return response.ok({ body: await attributionSessions(os, ix, request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution/examples`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+          query: schema.string({ maxLength: 1000 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionExamples(os, ix, request.query) });
       } catch (e) {
         return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
       }
@@ -2139,6 +2163,87 @@ async function attributionSessions(
       { credit: 'desc' }
     ),
     friction: await top({ range: { delta: { lt: 0 } } }, { delta: 'asc' }),
+  };
+}
+
+// shortcut: looks up at most this many searches of one query text; page through them if a
+// query this frequent needs complete examples
+const EXAMPLE_IDS = 10000;
+
+/** Converted sessions where a query's search got credit without being the last search. */
+async function attributionExamples(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string; query: string }
+): Promise<AttributionExamples> {
+  const range = { range: { timestamp: { gte: f.from, lte: f.to } } };
+  const searches = await searchHits<{ query_id: string }>(os, ix.queries, {
+    size: EXAMPLE_IDS,
+    track_total_hits: EXAMPLE_IDS + 1,
+    _source: ['query_id'],
+    query: { bool: { filter: [range, { term: { user_query: f.query } }] } },
+  });
+  const ids = searches.hits.map((h) => h._source.query_id);
+  const truncated = searches.total.value > ids.length;
+  const empty = { query: f.query, sessions: 0, rows: [], truncated };
+  if (!ids.length) return empty;
+  const version = { term: { model_version: f.model_version } };
+  const res: {
+    body: Hits<AttributionDoc> & { aggregations: { sessions: { value: number } } };
+  } = await os.search({
+    index: ix.attribution,
+    body: {
+      size: EXPLORE_ROWS,
+      _source: ['session_id', 'credit'],
+      query: {
+        bool: {
+          filter: [
+            range,
+            version,
+            { terms: { query_id: ids } },
+            { term: { last_search_credit: 0 } },
+            { range: { credit: { gt: 0 } } },
+          ],
+        },
+      },
+      sort: [{ credit: 'desc' }, { query_id: 'asc' }],
+      collapse: { field: 'session_id' }, // a session that searched it twice is listed once
+      aggs: { sessions: { cardinality: { field: 'session_id' } } },
+    },
+  });
+  const top = res.body.hits.hits.map((h) => h._source);
+  if (!top.length) return empty;
+  // each session's last search before the conversion, and its text
+  const lasts = await searchHits<AttributionDoc>(os, ix.attribution, {
+    size: top.length,
+    _source: ['session_id', 'query_id'],
+    query: {
+      bool: {
+        filter: [
+          version,
+          { terms: { session_id: top.map((d) => d.session_id) } },
+          { term: { last_search_credit: 1 } },
+        ],
+      },
+    },
+  });
+  const lastId = new Map(lasts.hits.map((h) => [h._source.session_id, h._source.query_id]));
+  const texts = await searchHits<{ query_id: string; user_query?: string }>(os, ix.queries, {
+    size: lastId.size,
+    _source: ['query_id', 'user_query'],
+    query: { terms: { query_id: [...lastId.values()] } },
+    collapse: { field: 'query_id' },
+  });
+  const text = new Map(texts.hits.map((h) => [h._source.query_id, h._source.user_query ?? '']));
+  return {
+    query: f.query,
+    sessions: res.body.aggregations.sessions.value,
+    truncated,
+    rows: top.map((d) => ({
+      session_id: d.session_id,
+      credit: d.credit,
+      last_query: text.get(lastId.get(d.session_id) ?? '') ?? null,
+    })),
   };
 }
 
