@@ -290,34 +290,6 @@ function AttributionCurve({ a }: { a: SessionAttribution }) {
             : 'This session did not end in a conversion, so there is no credit to share: the curve only shows how the chance moved.'}
         </p>
       </EuiText>
-      <EuiAccordion id="attributionCurveHelp" buttonContent="How to read this">
-        <EuiText size="s">
-          <ul>
-            <li>
-              <strong>Start</strong> ({pct(a.base)}) is the chance the model gives before the
-              session&apos;s first search: about how often a session with a search ends in a
-              conversion at all. It is the first search&apos;s &ldquo;before&rdquo; value in the
-              attribution index.
-            </li>
-            <li>
-              <strong>#1, #2…</strong> are the chance right after each search; the number is the
-              Search # in the timeline below.
-            </li>
-            <li>
-              <strong>pp</strong> (percentage points) in the timeline is the change from the point
-              before: +4 pp means, for example, 7% → 11%. Green is a rise, red a fall.
-            </li>
-            <li>
-              <strong>Credit</strong> exists only in sessions that ended in a conversion: 100% for
-              the conversion, split among the searches in proportion to how much each raised the
-              chance. A search that lowered it gets 0%. If none raised it, the last search gets
-              everything.
-            </li>
-            <li>This is what the model predicts, not proof that a search caused the conversion.</li>
-          </ul>
-        </EuiText>
-      </EuiAccordion>
-      <EuiSpacer size="s" />
       <Chart size={{ height: 200 }}>
         <Settings showLegend={false} />
         <Axis id="x" position={Position.Bottom} />
@@ -340,6 +312,38 @@ function AttributionCurve({ a }: { a: SessionAttribution }) {
       </Chart>
       <EuiSpacer />
     </>
+  );
+}
+
+/** How to read the attribution curve and the timeline's Attribution column. */
+function AttributionHelp({ a }: { a: SessionAttribution }) {
+  return (
+    <EuiAccordion id="attributionCurveHelp" buttonContent="How to read this">
+      <EuiText size="s">
+        <ul>
+          <li>
+            <strong>Start</strong> ({pct(a.base)}) is the chance the model gives before the
+            session&apos;s first search: about how often a session with a search ends in a
+            conversion at all. It is the first search&apos;s &ldquo;before&rdquo; value in the
+            attribution index.
+          </li>
+          <li>
+            <strong>#1, #2…</strong> are the chance right after each search; the number is the
+            Search # in the timeline below.
+          </li>
+          <li>
+            <strong>pp</strong> (percentage points) in the timeline is the change from the point
+            before: +4 pp means, for example, 7% → 11%. Green is a rise, red a fall.
+          </li>
+          <li>
+            <strong>Credit</strong> exists only in sessions that ended in a conversion: 100% for the
+            conversion, split among the searches in proportion to how much each raised the chance. A
+            search that lowered it gets 0%. If none raised it, the last search gets everything.
+          </li>
+          <li>This is what the model predicts, not proof that a search caused the conversion.</li>
+        </ul>
+      </EuiText>
+    </EuiAccordion>
   );
 }
 
@@ -498,6 +502,12 @@ function SessionFlyout({
               items={d.timeline}
               columns={timelineColumns}
             />
+            {d.attribution && (
+              <>
+                <EuiSpacer />
+                <AttributionHelp a={d.attribution} />
+              </>
+            )}
           </>
         )}
       </EuiFlyoutBody>
