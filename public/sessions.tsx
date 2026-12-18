@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Criteria,
+  EuiAccordion,
   EuiBadge,
   EuiBasicTable,
   EuiBasicTableColumn,
@@ -263,6 +264,9 @@ export function SessionsView({
 }
 
 const pp = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} pp`;
+const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+// credit adds up to 1 in a converted session and is 0 in all others
+const convertedOf = (a: SessionAttribution) => a.points.some((p) => p.credit > 0);
 
 /** The model's chance of a conversion after each search of the session. */
 function AttributionCurve({ a }: { a: SessionAttribution }) {
@@ -280,10 +284,40 @@ function AttributionCurve({ a }: { a: SessionAttribution }) {
           After each search, from attribution model <strong>{a.model_version}</strong>
           {a.model_versions.length > 1 &&
             ` (the version with most searches here; ${a.model_versions.length - 1} more in the index)`}
-          . A search&apos;s credit is its share of the rises; falls are shown, never credited. Not a
-          causal estimate.
+          .{' '}
+          {convertedOf(a)
+            ? 'This session ended in a conversion: its searches share 100% credit for it.'
+            : 'This session did not end in a conversion, so there is no credit to share: the curve only shows how the chance moved.'}
         </p>
       </EuiText>
+      <EuiAccordion id="attributionCurveHelp" buttonContent="How to read this">
+        <EuiText size="s">
+          <ul>
+            <li>
+              <strong>Start</strong> ({pct(a.base)}) is the chance the model gives before the
+              session&apos;s first search: about how often a session with a search ends in a
+              conversion at all. It is the first search&apos;s &ldquo;before&rdquo; value in the
+              attribution index.
+            </li>
+            <li>
+              <strong>#1, #2…</strong> are the chance right after each search; the number is the
+              Search # in the timeline below.
+            </li>
+            <li>
+              <strong>pp</strong> (percentage points) in the timeline is the change from the point
+              before: +4 pp means, for example, 7% → 11%. Green is a rise, red a fall.
+            </li>
+            <li>
+              <strong>Credit</strong> exists only in sessions that ended in a conversion: 100% for
+              the conversion, split among the searches in proportion to how much each raised the
+              chance. A search that lowered it gets 0%. If none raised it, the last search gets
+              everything.
+            </li>
+            <li>This is what the model predicts, not proof that a search caused the conversion.</li>
+          </ul>
+        </EuiText>
+      </EuiAccordion>
+      <EuiSpacer size="s" />
       <Chart size={{ height: 200 }}>
         <Settings showLegend={false} />
         <Axis id="x" position={Position.Bottom} />
@@ -391,7 +425,11 @@ function SessionFlyout({
                   <EuiTextColor color={p.delta < 0 ? 'danger' : 'success'}>
                     <strong>{pp(p.delta)}</strong>
                   </EuiTextColor>{' '}
-                  · credit {Math.round(p.credit * 100)}%
+                  {convertedOf(d.attribution!) ? (
+                    `· credit ${Math.round(p.credit * 100)}%`
+                  ) : (
+                    <EuiTextColor color="subdued">· no conversion, no credit</EuiTextColor>
+                  )}
                 </span>
               ) : (
                 ''
