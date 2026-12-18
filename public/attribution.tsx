@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Criteria,
+  EuiAccordion,
   EuiBadge,
   EuiBasicTable,
   EuiCallOut,
@@ -637,7 +638,7 @@ function JourneyPatterns({
   return (
     <Section
       title="Productive or unproductive?"
-      about={`The most common ways sessions went before a conversion (${conversion}, set in Settings) or their end, searches and clicks only, and how often each converted.`}
+      about={`Common ways shoppers searched and clicked, and how often each way ended in ${conversion}.`}
     >
       {error && <EuiCallOut color="danger" title={error} />}
       {data?.conversion_check && <ConversionWarning event={conversion} c={data.conversion_check} />}
@@ -647,38 +648,89 @@ function JourneyPatterns({
           <EuiTitle size="xs">
             <h3>Observed conversion rate by journey pattern</h3>
           </EuiTitle>
-          <EuiText size="xs" color="subdued">
-            {pctOne(overall)} of {data.eligible.toLocaleString()} sessions with a search ended in{' '}
-            <strong>{conversion}</strong>.
+          <EuiText size="s">
+            <p>
+              On average, <strong>{pctOne(overall)}</strong> of the {data.eligible.toLocaleString()}{' '}
+              sessions with a search ended in <strong>{conversion}</strong>.
+            </p>
           </EuiText>
+          <EuiAccordion id="journeyPatternsHelp" buttonContent="How to read this">
+            <EuiText size="s">
+              <ul>
+                <li>
+                  Each row is a group of sessions that did the same thing before ending in{' '}
+                  {conversion} or leaving, counting only searches and clicks. Search → Click means
+                  one search, then a click on a result; product views and cart actions are left out.
+                </li>
+                <li>
+                  The percentage is how many sessions in the group then ended in {conversion}, and
+                  the line under the bar gives the counts.
+                </li>
+                <li>
+                  Bar length is scaled: the longest possible bar is the highest rate shown (
+                  {pctOne(max)}), not 100%. Compare bars with each other and with the dark line.
+                </li>
+                <li>
+                  The dark line on each bar is the average, {pctOne(overall)}. Green bars are above
+                  it, red bars below it; the text next to the rate says the same.
+                </li>
+                <li>
+                  A difference can come from what shoppers wanted as well as from search quality:
+                  someone who clicks three results may simply be more ready to buy.
+                </li>
+              </ul>
+            </EuiText>
+          </EuiAccordion>
           <EuiSpacer size="m" />
-          {(data.patterns ?? []).map((p) => (
-            <div key={p.path.join('>')}>
-              <EuiFlexGroup justifyContent="spaceBetween" responsive={false} gutterSize="s">
-                <EuiFlexItem grow={false}>
-                  <EuiText size="s">{p.path.map(tokenLabel).join(' → ')}</EuiText>
-                </EuiFlexItem>
-                <EuiFlexItem grow={false}>
-                  <EuiText size="s">
-                    <strong>{pctOne(p.rate)}</strong>
-                  </EuiText>
-                </EuiFlexItem>
-              </EuiFlexGroup>
-              <EuiProgress
-                value={p.rate}
-                max={max}
-                size="m"
-                color={p.rate >= overall ? 'success' : p.rate >= overall / 2 ? 'subdued' : 'danger'}
-              />
-              <EuiText size="xs" color="subdued">
-                {p.sessions.toLocaleString()} sessions
-              </EuiText>
-              <EuiSpacer size="m" />
-            </div>
-          ))}
+          {(data.patterns ?? []).map((p) => {
+            const above = p.rate >= overall;
+            const ratio = overall > 0 ? p.rate / overall : 0;
+            return (
+              <div key={p.path.join('>')}>
+                <EuiFlexGroup justifyContent="spaceBetween" responsive={false} gutterSize="s">
+                  <EuiFlexItem grow={false}>
+                    <EuiText size="s">
+                      <strong>{p.path.map(tokenLabel).join(' → ')}</strong>
+                    </EuiText>
+                  </EuiFlexItem>
+                  <EuiFlexItem grow={false}>
+                    <EuiText size="s">
+                      <strong>{pctOne(p.rate)}</strong> ended in {conversion} ·{' '}
+                      <EuiTextColor color={above ? 'success' : 'danger'}>
+                        {above
+                          ? `${ratio.toFixed(1)}× the average`
+                          : `below the average (${pctOne(overall)})`}
+                      </EuiTextColor>
+                    </EuiText>
+                  </EuiFlexItem>
+                </EuiFlexGroup>
+                <div style={{ position: 'relative' }}>
+                  <EuiProgress
+                    value={p.rate}
+                    max={max}
+                    size="m"
+                    color={above ? 'success' : 'danger'}
+                  />
+                  <div
+                    title={`Average: ${pctOne(overall)}`}
+                    style={{
+                      position: 'absolute',
+                      left: `${(overall / max) * 100}%`,
+                      top: -3,
+                      bottom: -3,
+                      width: 2,
+                      background: 'currentColor', // the text colour, so it follows the theme
+                    }}
+                  />
+                </div>
+                <EuiText size="xs" color="subdued">
+                  {p.converted.toLocaleString()} of {p.sessions.toLocaleString()} sessions
+                </EuiText>
+                <EuiSpacer size="m" />
+              </div>
+            );
+          })}
           <EuiText size="xs" color="subdued">
-            Green: at or above the overall rate; red: below half of it. Differences can reflect
-            customer intent as well as search quality.{' '}
             {/* eslint-disable-next-line @elastic/eui/require-href-for-link -- switches tab */}
             <EuiLink onClick={onOpenJourneys}>More paths in the Journeys tab</EuiLink>
           </EuiText>
