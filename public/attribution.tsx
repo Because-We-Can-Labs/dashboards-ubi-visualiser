@@ -70,6 +70,7 @@ const EVALUATION = [
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const pctOne = (v: number) => `${(v * 100).toFixed(1)}%`;
+const pp = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} pp`;
 
 const ATTRIBUTION_QUERIES_ID = 'ubiAttributionQueries';
 const ATTRIBUTION_SESSIONS_ID = 'ubiAttributionSessions';
@@ -388,24 +389,45 @@ function QueryExamples({
           noItemsMessage="None in this range: the query was never credited without being the last search."
           columns={[
             {
-              field: 'session_id',
-              name: 'Session',
-              render: (id: string) => (
-                // eslint-disable-next-line @elastic/eui/require-href-for-link -- opens the panel
-                <EuiLink onClick={() => onOpenSession(id)}>{id}</EuiLink>
+              name: 'Journey: each search (change in predicted chance, credit), then the conversion',
+              render: (r: AttributionExample) => (
+                <span>
+                  {r.steps.map((st, k) => (
+                    <span key={k}>
+                      {k > 0 && ' → '}
+                      {st.query === query ? (
+                        <strong>{st.query}</strong>
+                      ) : (
+                        (st.query ?? <i>unknown</i>)
+                      )}{' '}
+                      <EuiTextColor
+                        color={
+                          Math.round(st.delta * 100) === 0
+                            ? 'subdued'
+                            : st.delta < 0
+                              ? 'danger'
+                              : 'success'
+                        }
+                      >
+                        ({pp(st.delta)}, {Math.round(st.credit * 100)}%)
+                      </EuiTextColor>
+                    </span>
+                  ))}
+                  {' → '}
+                  <EuiBadge color="hollow">conversion</EuiBadge>
+                </span>
               ),
             },
             {
-              field: 'credit',
-              name: `Credit to “${query}”`,
-              align: 'right',
-              render: (v: number) => `${Math.round(v * 100)}%`,
-            },
-            {
-              field: 'last_query',
-              name: 'Last search before the conversion',
-              render: (q: string | null) =>
-                q === null ? <EuiTextColor color="subdued">unknown</EuiTextColor> : q,
+              field: 'session_id',
+              name: 'Session',
+              width: '110px',
+              render: (id: string) => (
+                // eslint-disable-next-line @elastic/eui/require-href-for-link -- opens the panel
+                <EuiLink onClick={() => onOpenSession(id)} title={id}>
+                  Open
+                </EuiLink>
+              ),
             },
           ]}
         />

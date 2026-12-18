@@ -1504,11 +1504,18 @@ export interface AttributionSessionRow {
   delta: number;
 }
 
+/** One scored search of a session, for the examples' journey. */
+export interface AttributionStep {
+  query: string | null; // null when the queries index has no text for it
+  delta: number;
+  credit: number;
+}
+
 /** A converted session where a query helped without being the last search. */
 export interface AttributionExample {
   session_id: string;
   credit: number; // the query's search's share of the session's conversion
-  last_query: string | null; // the search just before the conversion; null when unknown
+  steps: AttributionStep[]; // the session's scored searches in order
 }
 
 export interface AttributionExamples {

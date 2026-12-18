@@ -55,6 +55,7 @@ import {
   AttributionDoc,
   AttributionSessionRow,
   AttributionExamples,
+  AttributionStep,
   AttributionSessions,
   sessionAttribution,
   queryContribution,
@@ -2169,6 +2170,7 @@ async function attributionSessions(
 // shortcut: looks up at most this many searches of one query text; page through them if a
 // query this frequent needs complete examples
 const EXAMPLE_IDS = 10000;
+const EXAMPLE_STEPS = 50; // scored searches read per example session
 
 /** Converted sessions where a query's search got credit without being the last search. */
 async function attributionExamples(
@@ -2213,28 +2215,27 @@ async function attributionExamples(
   });
   const top = res.body.hits.hits.map((h) => h._source);
   if (!top.length) return empty;
-  // each session's last search before the conversion, and its text
-  const lasts = await searchHits<AttributionDoc>(os, ix.attribution, {
-    size: top.length,
-    _source: ['session_id', 'query_id'],
-    query: {
-      bool: {
-        filter: [
-          version,
-          { terms: { session_id: top.map((d) => d.session_id) } },
-          { term: { last_search_credit: 1 } },
-        ],
-      },
-    },
+  // every scored search of those sessions, in order, with its text
+  const all = await searchHits<AttributionDoc>(os, ix.attribution, {
+    size: EXAMPLE_STEPS * top.length,
+    _source: ['session_id', 'query_id', 'delta', 'credit'],
+    query: { bool: { filter: [version, { terms: { session_id: top.map((d) => d.session_id) } }] } },
+    sort: [{ timestamp: 'asc' }, { query_id: 'asc' }],
   });
-  const lastId = new Map(lasts.hits.map((h) => [h._source.session_id, h._source.query_id]));
+  const ids2 = [...new Set(all.hits.map((h) => h._source.query_id))];
   const texts = await searchHits<{ query_id: string; user_query?: string }>(os, ix.queries, {
-    size: lastId.size,
+    size: ids2.length,
     _source: ['query_id', 'user_query'],
-    query: { terms: { query_id: [...lastId.values()] } },
+    query: { terms: { query_id: ids2 } },
     collapse: { field: 'query_id' },
   });
   const text = new Map(texts.hits.map((h) => [h._source.query_id, h._source.user_query ?? '']));
+  const steps = new Map<string, AttributionStep[]>();
+  for (const { _source: d } of all.hits) {
+    const list = steps.get(d.session_id) ?? [];
+    list.push({ query: text.get(d.query_id) ?? null, delta: d.delta, credit: d.credit });
+    steps.set(d.session_id, list);
+  }
   return {
     query: f.query,
     sessions: res.body.aggregations.sessions.value,
@@ -2242,7 +2243,7 @@ async function attributionExamples(
     rows: top.map((d) => ({
       session_id: d.session_id,
       credit: d.credit,
-      last_query: text.get(lastId.get(d.session_id) ?? '') ?? null,
+      steps: steps.get(d.session_id) ?? [],
     })),
   };
 }
