@@ -375,7 +375,7 @@ function QueryExamples({
       <EuiText size="s" color="subdued">
         <p>
           {data
-            ? `${data.sessions.toLocaleString()} converted sessions searched it earlier and got credit for it; the ${data.rows.length} where it got the most are shown. Open one to see its whole journey.`
+            ? `${data.sessions.toLocaleString()} converted sessions credited it while their last search was something else; the ${data.rows.length} where it got the most are shown. Open one to see its whole journey.`
             : 'Loading…'}
           {data?.truncated &&
             ' This query has many searches: only the first 10,000 were looked at, so the count is low.'}

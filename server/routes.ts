@@ -2190,6 +2190,16 @@ async function attributionExamples(
   const empty = { query: f.query, sessions: 0, rows: [], truncated };
   if (!ids.length) return empty;
   const version = { term: { model_version: f.model_version } };
+  // sessions whose last search has this text: last-search attribution already credits the query
+  const ended = await searchHits<AttributionDoc>(os, ix.attribution, {
+    size: EXAMPLE_IDS,
+    _source: ['session_id'],
+    query: {
+      bool: {
+        filter: [range, version, { terms: { query_id: ids } }, { term: { last_search_credit: 1 } }],
+      },
+    },
+  });
   const res: {
     body: Hits<AttributionDoc> & { aggregations: { sessions: { value: number } } };
   } = await os.search({
@@ -2206,6 +2216,7 @@ async function attributionExamples(
             { term: { last_search_credit: 0 } },
             { range: { credit: { gt: 0 } } },
           ],
+          must_not: [{ terms: { session_id: ended.hits.map((h) => h._source.session_id) } }],
         },
       },
       sort: [{ credit: 'desc' }, { query_id: 'asc' }],
