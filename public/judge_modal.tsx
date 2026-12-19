@@ -36,10 +36,12 @@ interface Totals {
 export function JudgeModal({
   http,
   filters,
+  pageIds = [],
   onClose,
 }: {
   http: HttpStart;
   filters: SearchFilters;
+  pageIds?: string[]; // query_ids of the list page on screen: offers Judge this page
   onClose: (judgedAny: boolean) => void;
 }) {
   const [count, setCount] = useState<UnjudgedCount | null>(null);
@@ -49,6 +51,8 @@ export function JudgeModal({
   const [totals, setTotals] = useState<Totals | null>(null);
   const [items, setItems] = useState<JudgedItem[]>([]); // newest batch first
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [pageLeft, setPageLeft] = useState<number | null>(null);
+  const [scope, setScope] = useState<'all' | 'page'>('all');
   const cancelled = useRef(false);
 
   const { q, client, segment, event, from, to, id = '' } = filters;
@@ -61,8 +65,21 @@ export function JudgeModal({
       .catch((e) => setError(httpErrorMessage(e)));
   }, [http, q, client, segment, event, from, to, id]);
 
-  const run = async (limit: number) => {
+  const pageId = pageIds.join(',');
+  const pageFilters = { ...filters, id: pageId };
+  useEffect(() => {
+    if (!pageId) return;
+    http
+      .get<UnjudgedCount>(`${API_BASE}/judge/unjudged`, {
+        query: { q, client, segment, event, from, to, id: pageId },
+      })
+      .then((c) => setPageLeft(c.pairs))
+      .catch((e) => setError(httpErrorMessage(e)));
+  }, [http, q, client, segment, event, from, to, pageId]);
+
+  const run = async (limit: number, on: 'all' | 'page' = 'all') => {
     cancelled.current = false;
+    setScope(on);
     setRunning(true);
     setGoal(limit);
     const t: Totals = { judged: 0, uncertain: 0, failed: 0, errors: [] };
@@ -72,7 +89,10 @@ export function JudgeModal({
       let left = limit;
       while (left > 0 && !cancelled.current) {
         const r = await http.post<JudgeRunResult>(`${API_BASE}/judge`, {
-          body: JSON.stringify({ filters, limit: Math.min(BATCH, left) }),
+          body: JSON.stringify({
+            filters: on === 'page' ? pageFilters : filters,
+            limit: Math.min(BATCH, left),
+          }),
         });
         t.judged += r.judged;
         t.uncertain += r.uncertain;
@@ -80,8 +100,12 @@ export function JudgeModal({
         t.errors = [...t.errors, ...r.errors].slice(0, 5);
         setTotals({ ...t });
         setItems((old) => [...(r.items ?? []), ...old]);
-        setRemaining(r.remaining);
         const done = r.judged + r.uncertain;
+        if (on === 'page') {
+          setPageLeft(r.remaining);
+          // the page's pairs are among all of them
+          setRemaining((all) => Math.max(0, (all ?? count?.pairs ?? 0) - done));
+        } else setRemaining(r.remaining);
         // failed pairs stay unjudged and lead the next batch: stop rather than pay for them again
         if (r.failed > 0 || done === 0 || r.remaining === 0) break;
         left -= done;
@@ -151,7 +175,10 @@ export function JudgeModal({
               <p>
                 Judged {totals.judged}
                 {totals.uncertain > 0 && `, ${totals.uncertain} below the confidence threshold`}
-                {totals.failed > 0 && `, ${totals.failed} failed`}. {pairs} still unjudged.
+                {totals.failed > 0 && `, ${totals.failed} failed`}.{' '}
+                {scope === 'page'
+                  ? `${pageLeft ?? 0} still unjudged on this page.`
+                  : `${pairs} still unjudged.`}
               </p>
               {totals.errors.map((e) => (
                 <p key={e}>
@@ -207,6 +234,11 @@ export function JudgeModal({
         <EuiButton isDisabled={running || !pairs} onClick={() => run(10)}>
           Judge 10
         </EuiButton>
+        {pageId && (
+          <EuiButton isDisabled={running || !pageLeft} onClick={() => run(pageLeft ?? 0, 'page')}>
+            Judge this page {pageLeft ?? ''}
+          </EuiButton>
+        )}
         <EuiButton
           fill
           isDisabled={running || !pairs}

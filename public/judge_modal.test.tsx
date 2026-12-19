@@ -48,6 +48,18 @@ describe('JudgeModal', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('judges the page on screen through its ids', async () => {
+    const post = jest.fn().mockResolvedValue(run({ judged: 4, remaining: 0 }));
+    const http = {
+      get: jest.fn().mockResolvedValue(COUNT),
+      post,
+    } as unknown as HttpStart;
+    render(<JudgeModal http={http} filters={FILTERS} pageIds={['a', 'b']} onClose={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Judge this page 25/ }));
+    await screen.findByText(/0 still unjudged on this page/);
+    expect(JSON.parse(post.mock.calls[0][1].body).filters.id).toBe('a,b');
+  });
+
   it('judges one search when given its id', async () => {
     const http = {
       get: jest.fn().mockResolvedValue(COUNT),
