@@ -83,7 +83,7 @@ describe('JudgeModal', () => {
       run({ judged: 5, remaining: 0 }),
     ]);
     await screen.findByText('25');
-    fireEvent.click(screen.getByText(/Judge all/));
+    fireEvent.click(screen.getByRole('button', { name: /Judge all/ }));
     await screen.findByText(/Judged 25/);
     expect(limits()).toEqual([10, 10, 5]);
     fireEvent.click(screen.getByText('Close'));
@@ -96,7 +96,7 @@ describe('JudgeModal', () => {
       run({ judged: 10, remaining: 9 }),
     ]);
     await screen.findByText('25');
-    fireEvent.click(screen.getByText(/Judge all/));
+    fireEvent.click(screen.getByRole('button', { name: /Judge all/ }));
     await screen.findByText(/4 failed/);
     expect(screen.getByText('"mag": bad answer')).toBeTruthy();
     expect(limits()).toEqual([10]);
@@ -107,7 +107,7 @@ describe('JudgeModal', () => {
     const first = new Promise<JudgeRunResult>((resolve) => (finish = resolve));
     const { limits } = setup([first, run({ judged: 10, remaining: 5 })]);
     await screen.findByText('25');
-    fireEvent.click(screen.getByText(/Judge all/));
+    fireEvent.click(screen.getByRole('button', { name: /Judge all/ }));
     fireEvent.click(await screen.findByText('Cancel after this batch'));
     finish(run({ judged: 10, remaining: 15 }));
     await screen.findByText(/15 still unjudged/);
