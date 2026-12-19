@@ -108,7 +108,15 @@ export function JudgeModal({
       </EuiModalHeader>
       <EuiModalBody>
         {error && <EuiCallOut color="danger" title={error} size="s" />}
-        {!count && !error && <EuiLoadingSpinner size="l" />}
+        {!count && !error && (
+          <EuiText size="s" color="subdued">
+            <p>
+              <EuiLoadingSpinner size="m" /> Counting the results that need a judgement: their
+              searches, existing judgements and documents. On a wide time range this can take a
+              while.
+            </p>
+          </EuiText>
+        )}
         {count && (
           <EuiText size="s">
             <p>
