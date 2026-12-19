@@ -53,6 +53,7 @@ export function JudgeModal({
   const [remaining, setRemaining] = useState<number | null>(null);
   const [pageLeft, setPageLeft] = useState<number | null>(null);
   const [scope, setScope] = useState<'all' | 'page'>('all');
+  const [pressed, setPressed] = useState(''); // the button whose run is going: it alone spins
   const cancelled = useRef(false);
 
   const { q, client, segment, event, from, to, id = '' } = filters;
@@ -231,19 +232,36 @@ export function JudgeModal({
             Close
           </EuiButtonEmpty>
         )}
-        <EuiButton isDisabled={running || !pairs} onClick={() => run(10)}>
+        <EuiButton
+          isDisabled={running || !pairs}
+          isLoading={running && pressed === '10'}
+          onClick={() => {
+            setPressed('10');
+            run(10);
+          }}
+        >
           Judge 10
         </EuiButton>
         {pageId && (
-          <EuiButton isDisabled={running || !pageLeft} onClick={() => run(pageLeft ?? 0, 'page')}>
+          <EuiButton
+            isDisabled={running || !pageLeft}
+            isLoading={running && pressed === 'page'}
+            onClick={() => {
+              setPressed('page');
+              run(pageLeft ?? 0, 'page');
+            }}
+          >
             Judge this page {pageLeft ?? ''}
           </EuiButton>
         )}
         <EuiButton
           fill
           isDisabled={running || !pairs}
-          isLoading={running}
-          onClick={() => run(pairs)}
+          isLoading={running && pressed === 'all'}
+          onClick={() => {
+            setPressed('all');
+            run(pairs);
+          }}
         >
           Judge all {pairs || ''}
         </EuiButton>
