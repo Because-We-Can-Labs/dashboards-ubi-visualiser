@@ -215,7 +215,7 @@ interface QueryDoc {
 /** The list page's filters as an OpenSearch bool filter on ubi_queries. */
 function searchFilter({ q, client, from, to, id }: SearchFilters) {
   const filter: object[] = [{ range: { timestamp: { gte: from, lte: to } } }];
-  if (id) filter.push({ term: { query_id: id } });
+  if (id) filter.push({ terms: { query_id: id.split(',') } });
   if (q) filter.push({ prefix: { user_query: { value: q, case_insensitive: true } } });
   if (client) filter.push({ term: { client_id: client } });
   return filter;
@@ -1050,7 +1050,7 @@ export function defineRoutes(router: IRouter) {
     to: schema.string({ defaultValue: 'now' }),
     segment: segmentSchema,
     event: eventSchema,
-    id: schema.string({ defaultValue: '', maxLength: 200 }),
+    id: schema.string({ defaultValue: '', maxLength: 20000 }), // comma-separated query_ids
   };
 
   router.get(

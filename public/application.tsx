@@ -918,6 +918,7 @@ function App({
           <JudgeModal
             http={http}
             filters={{ q, client, segment, event, from: range.start, to: range.end }}
+            pageIds={(data?.searches ?? []).map((r) => r.query_id)}
             onClose={(judgedAny) => {
               setJudging(false);
               if (judgedAny) load(); // nDCG and Judged change
