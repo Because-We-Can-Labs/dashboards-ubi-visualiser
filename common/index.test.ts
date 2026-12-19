@@ -35,17 +35,33 @@ import {
   journeyPath,
   journeyReport,
   RawJourney,
+  attributionReport,
+  AttributionAggs,
+  undervaluedClasses,
+  sessionAttribution,
+  AttributionDoc,
+  queryContribution,
 } from '.';
 
 describe('validateGeneralSettings', () => {
   it('accepts defaults and date math, rejects the rest', () => {
     expect(validateGeneralSettings(DEFAULT_GENERAL_SETTINGS)).toEqual([]);
     expect(
-      validateGeneralSettings({ default_range: 'now-7d', page_size: 100, ndcg_cutoff: 5 })
+      validateGeneralSettings({
+        default_range: 'now-7d',
+        page_size: 100,
+        ndcg_cutoff: 5,
+        conversion_event: 'apply',
+      })
     ).toEqual([]);
     expect(
-      validateGeneralSettings({ default_range: 'last week', page_size: 7, ndcg_cutoff: 0 })
-    ).toHaveLength(3);
+      validateGeneralSettings({
+        default_range: 'last week',
+        page_size: 7,
+        ndcg_cutoff: 0,
+        conversion_event: 'add to cart',
+      })
+    ).toHaveLength(4);
     expect(validateGeneralSettings({ ...DEFAULT_GENERAL_SETTINGS, ndcg_cutoff: 2.5 })).toHaveLength(
       1
     );
@@ -208,6 +224,7 @@ describe('validateIndices', () => {
       queries: 'chorus_queries',
       events: 'chorus_events',
       judgments: 'chorus_judgments',
+      attribution: 'chorus_attribution',
     });
     expect(validateIndices({ ...DEFAULT_INDICES, prefix: 'UBI' })).toHaveLength(1);
     expect(validateIndices({ ...DEFAULT_INDICES, prefix: '' })).toHaveLength(1);
@@ -529,6 +546,28 @@ describe('journeys', () => {
     expect(journeyPath([['search', 1]], 'exact', 'purchase')).toEqual(['search', 'end']);
   });
 
+  it('gives the conversion rate of each pattern before the conversion or end', () => {
+    const raw = [
+      j('a', [
+        ['search', 1],
+        ['click', 1],
+        ['purchase', 1],
+      ]),
+      j('b', [
+        ['search', 1],
+        ['click', 1],
+      ]),
+      j('c', [['search', 1]]),
+    ];
+    const r = journeyReport(raw, { ...opts, cohort: 'with' });
+    expect(r.patterns).toEqual([
+      { path: ['search', 'click'], sessions: 2, converted: 1, rate: 0.5 },
+      { path: ['search'], sessions: 1, converted: 0, rate: 0 },
+    ]);
+    expect(r.conversion_rate).toBeCloseTo(1 / 3);
+    expect(journeyReport(raw, { ...opts, conversion: '' }).patterns).toBeUndefined();
+  });
+
   it('splits sessions by the chosen conversion event', () => {
     const raw = [
       j('a', [
@@ -643,5 +682,174 @@ describe('journeys', () => {
     );
     expect([r.eligible, r.tied, r.proxy]).toEqual([2, 1, 1]);
     expect(r.paths.map((p) => p.examples)).toEqual([['a'], ['b']]);
+  });
+});
+
+describe('attribution overview', () => {
+  // the aggregations of dev/attribution-fixture.ndjson, model fixture-1 (hand-computed there)
+  const aggs: AttributionAggs = {
+    sessions: { value: 4 },
+    converted: { value: 3 },
+    credit: { value: 3 },
+    earlier: { credit: { value: 0.5294 } },
+    multi: { sessions: { value: 2 } },
+    falls: { doc_count: 5 },
+    classes: {
+      buckets: [
+        { key: 'first', doc_count: 4, credit: { value: 1.1765 }, last: { value: 1 } },
+        { key: 'refinement', doc_count: 2, credit: { value: 0.8235 }, last: { value: 1 } },
+        { key: 'new_direction', doc_count: 2, credit: { value: 1 }, last: { value: 1 } },
+        { key: 'repeat', doc_count: 1, credit: { value: 0 }, last: { value: 0 } },
+      ],
+    },
+  };
+  const o = { index: 'x_attribution', model_version: 'fixture-1', model_versions: ['fixture-1'] };
+
+  it('turns the aggregations into shares', () => {
+    const r = attributionReport(aggs, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect(r).toMatchObject({
+      sessions: 4,
+      converted_sessions: 3,
+      multi_search_conversions: 2,
+      credit_total: 3,
+      falls: 5,
+      approximate: false,
+    });
+    expect(r.multi_search_share).toBeCloseTo(2 / 3);
+    expect(r.earlier_credit_share).toBeCloseTo(0.5294 / 3);
+    expect(r.classes.map((c) => c.class)).toEqual([
+      'first',
+      'new_direction',
+      'refinement',
+      'repeat',
+    ]);
+    expect(r.classes[0].credit_share).toBeCloseTo(1.1765 / 3);
+    expect(r.classes[0].last_share).toBeCloseTo(1 / 3);
+    expect(r.classes.reduce((s, c) => s + c.credit_share, 0)).toBeCloseTo(1);
+  });
+
+  it('has no shares without converted sessions, and says when counts are approximate', () => {
+    const none = {
+      ...aggs,
+      sessions: { value: 50000 },
+      converted: { value: 0 },
+      credit: { value: 0 },
+      classes: { buckets: [] },
+    };
+    const r = attributionReport(none, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    expect(r.multi_search_share).toBeNull();
+    expect(r.earlier_credit_share).toBeNull();
+    expect(r.approximate).toBe(true);
+  });
+
+  it('names the classes that learned credit favours over last search', () => {
+    const r = attributionReport(aggs, o);
+    if (r.status !== 'ok') throw new Error(r.status);
+    const u = undervaluedClasses(r.classes)!;
+    expect(u.classes).toEqual(['first']);
+    expect(u.credit_share).toBeCloseTo(1.1765 / 3);
+    expect(undervaluedClasses(r.classes.filter((c) => c.class === 'repeat'))).toBeNull();
+  });
+});
+
+describe('sessionAttribution', () => {
+  const doc = (qid: string, v: string, before: number, after: number, credit: number) =>
+    ({
+      query_id: qid,
+      session_id: 's1',
+      timestamp: '2026-12-01T10:00:00Z',
+      p_before: before,
+      p_after: after,
+      delta: after - before,
+      credit,
+      last_search_credit: 0,
+      converted: true,
+      class: 'first',
+      model_version: v,
+      schema_version: 1,
+    }) as AttributionDoc;
+  const searches = [
+    { n: 1, query_id: 'q1' },
+    { n: 2, query_id: 'q2' },
+  ];
+
+  it('orders the points by search and keeps the model version with most documents', () => {
+    const a = sessionAttribution(
+      [
+        doc('q2', 'm1', 0.25, 0.55, 0.67),
+        doc('q1', 'm1', 0.1, 0.25, 0.33),
+        doc('q1', 'm0', 0.1, 0.2, 1),
+      ],
+      searches
+    )!;
+    expect(a.model_version).toBe('m1');
+    expect(a.model_versions).toEqual(['m1', 'm0']);
+    expect(a.base).toBe(0.1);
+    expect(a.points.map((p) => [p.n, p.p_after])).toEqual([
+      [1, 0.25],
+      [2, 0.55],
+    ]);
+  });
+
+  it('is null without documents, or when none matches a search of the session', () => {
+    expect(sessionAttribution([], searches)).toBeNull();
+    expect(sessionAttribution([doc('qx', 'm1', 0.1, 0.2, 1)], searches)).toBeNull();
+  });
+});
+
+describe('queryContribution', () => {
+  const d = (qid: string, credit: number, last: number) => ({
+    query_id: qid,
+    credit,
+    last_search_credit: last,
+  });
+  const text = new Map([
+    ['a1', 'running shoes'],
+    ['a2', 'running shoes'],
+    ['b1', 'nike pegasus'],
+  ]);
+
+  it('sums credit per query text, largest difference either way first', () => {
+    const r = queryContribution(
+      [d('a1', 0.5, 0), d('a2', 0.3, 0), d('b1', 0.3, 1), d('zz', 1, 1)],
+      text,
+      {
+        limit: 10,
+        truncated: false,
+      }
+    );
+    expect(r.rows.map((x) => [x.query, x.searches])).toEqual([
+      ['running shoes', 2],
+      ['nike pegasus', 1],
+    ]);
+    expect(r.rows[0].difference).toBeCloseTo(0.8);
+    expect(r.rows[1].difference).toBeCloseTo(-0.7);
+    expect(r).toMatchObject({
+      queries: 2,
+      searches: 4,
+      unmatched: 1,
+      single_text: false,
+      undervalued: 0, // +0.8 is under one conversion
+    });
+    expect(
+      queryContribution([d('a1', 1, 0), d('a2', 0.5, 0)], text, { limit: 10, truncated: false })
+        .undervalued
+    ).toBe(1);
+  });
+
+  it('says when every search has the same text, and keeps to the limit', () => {
+    const same = new Map([
+      ['a1', '[query text unavailable]'],
+      ['a2', '[query text unavailable]'],
+    ]);
+    expect(
+      queryContribution([d('a1', 1, 0), d('a2', 0, 1)], same, { limit: 10, truncated: false })
+        .single_text
+    ).toBe(true);
+    expect(
+      queryContribution([d('a1', 1, 0), d('b1', 0, 1)], text, { limit: 1, truncated: true }).rows
+    ).toHaveLength(1);
   });
 });

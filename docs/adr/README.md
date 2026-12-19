@@ -10,3 +10,4 @@
 - [8. Configurable index names, including the documents index](0008-configurable-index-names.md)
 - [9. One nDCG metric with a configurable cutoff](0009-single-ndcg-with-configurable-cutoff.md)
 - [10. A sessions view next to the search list](0010-sessions-view.md)
+- [11. Show learned search attribution read from an index](0011-learned-search-attribution.md)

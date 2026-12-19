@@ -48,6 +48,19 @@ import {
   journeyReport,
   JourneyReport,
   JOURNEY_PRESETS,
+  ATTRIBUTION_PRECISION,
+  ATTRIBUTION_SCHEMA_VERSION,
+  AttributionAggs,
+  attributionReport,
+  AttributionDoc,
+  AttributionSessionRow,
+  AttributionExamples,
+  AttributionStep,
+  AttributionSessions,
+  sessionAttribution,
+  queryContribution,
+  QueryContribution,
+  AttributionReport,
   RawJourney,
   discoveryReport,
   DiscoveryResponse,
@@ -368,12 +381,17 @@ export function defineRoutes(router: IRouter) {
       path: `${API_BASE}/settings`,
       validate: {
         body: schema.object({
-          features: schema.object({ diversity: schema.boolean(), journeys: schema.boolean() }),
+          features: schema.object({
+            diversity: schema.boolean(),
+            journeys: schema.boolean(),
+            attribution: schema.boolean(),
+          }),
           general: schema.object({
             default_range: schema.string({ maxLength: 20 }),
             // literals spelled out: schema.oneOf needs a tuple; validateGeneralSettings checks PAGE_SIZES too
             page_size: schema.oneOf([schema.literal(25), schema.literal(50), schema.literal(100)]),
             ndcg_cutoff: schema.number({ min: 1, max: 100 }),
+            conversion_event: schema.string({ maxLength: 100 }),
           }),
           segments: schema.object({
             head: schema.number(),
@@ -384,6 +402,7 @@ export function defineRoutes(router: IRouter) {
             queries: schema.string({ maxLength: 255 }),
             events: schema.string({ maxLength: 255 }),
             judgments: schema.string({ maxLength: 255 }),
+            attribution: schema.string({ maxLength: 255 }),
             docs_index: schema.string({ maxLength: 255 }),
             docs_id_field: schema.string({ maxLength: 255 }),
             docs_fields: schema.string({ maxLength: 1000 }),
@@ -421,7 +440,10 @@ export function defineRoutes(router: IRouter) {
       try {
         const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
         for (const [id, body] of Object.entries(settings)) {
-          await os.index({ index: SETTINGS_INDEX, id, body, refresh: 'wait_for' });
+          // the settings index maps fields dynamically across sections: a stored indices.attribution
+          // (a name) would clash with features.attribution (a boolean). It follows the prefix anyway.
+          const doc = id === 'indices' ? { ...body, attribution: undefined } : body;
+          await os.index({ index: SETTINGS_INDEX, id, body: doc, refresh: 'wait_for' });
         }
         return response.ok({ body: await settingsResponse(os, settings) });
       } catch (e) {
@@ -741,6 +763,94 @@ export function defineRoutes(router: IRouter) {
 
   router.get(
     {
+      path: `${API_BASE}/attribution`,
+      validate: {
+        query: schema.object({
+          from: schema.string({ defaultValue: 'now-30d' }),
+          to: schema.string({ defaultValue: 'now' }),
+          model_version: schema.string({ defaultValue: '', maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        return response.ok({ body: await attribution(os, await readIndices(os), request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution/queries`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionQueries(os, ix, request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution/sessions`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionSessions(os, ix, request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
+      path: `${API_BASE}/attribution/examples`,
+      validate: {
+        query: schema.object({
+          from: schema.string(),
+          to: schema.string(),
+          model_version: schema.string({ minLength: 1, maxLength: 200 }),
+          query: schema.string({ maxLength: 1000 }),
+        }),
+      },
+    },
+    async (context, request, response) => {
+      const os: OpenSearchClient = context.core.opensearch.client.asCurrentUser;
+      try {
+        const ix = await readIndices(os);
+        return response.ok({ body: await attributionExamples(os, ix, request.query) });
+      } catch (e) {
+        return response.customError({ statusCode: statusOf(e), body: { message: messageOf(e) } });
+      }
+    }
+  );
+
+  router.get(
+    {
       path: `${API_BASE}/sessions/{id}`,
       validate: { params: schema.object({ id: schema.string() }) },
     },
@@ -762,12 +872,17 @@ export function defineRoutes(router: IRouter) {
               query: { terms: { query_id: qids } },
             })
           : { total: { value: 0 }, hits: [] };
+        const journey = sessionJourney(
+          queries.hits.map((h) => h._source),
+          events.hits.map((h) => h._source)
+        );
         const result: SessionDetailResponse = {
           session_id: request.params.id,
           truncated: queries.total.value > SESSION_DOCS || events.total.value > SESSION_DOCS,
-          ...sessionJourney(
-            queries.hits.map((h) => h._source),
-            events.hits.map((h) => h._source)
+          ...journey,
+          attribution: sessionAttribution(
+            await sessionAttributionDocs(os, ix, request.params.id),
+            journey.searches
           ),
         };
         return response.ok({ body: result });
@@ -1692,6 +1807,8 @@ async function unjudged(os: OpenSearchClient, ix: Indices, filters: SearchFilter
   return { pairs, texts, searches: docs.length, noDocument: candidates.length - pairs.length };
 }
 
+const DOC_BATCH = 10000; // index.max_result_window caps one page
+
 /** object id -> "field: value · field: value" from the documents index; missing ids absent. */
 async function documentTexts(os: OpenSearchClient, s: Indices, ids: string[]) {
   const out = new Map<string, string>();
@@ -1700,24 +1817,27 @@ async function documentTexts(os: OpenSearchClient, s: Indices, ids: string[]) {
   const fields = docsFields(s);
   const byId = s.docs_id_field === '_id';
   try {
-    // shortcut: up to 10000 distinct results per scan
-    const res: {
-      body: { hits: { hits: Array<{ _id: string; _source: Record<string, unknown> }> } };
-    } = await os.search({
-      index: s.docs_index,
-      body: {
-        size: Math.min(ids.length, 10000),
-        query: byId ? { ids: { values: ids } } : { terms: { [s.docs_id_field]: ids } },
-        _source: byId ? fields : [...fields, s.docs_id_field],
-      },
-    });
-    for (const h of res.body.hits.hits) {
-      const id = byId ? h._id : String(sourceValue(h._source, s.docs_id_field));
-      const parts = fields
-        .map((f) => [f, sourceValue(h._source, f)] as const)
-        .filter(([, v]) => v != null && v !== '')
-        .map(([f, v]) => `${f}: ${[v].flat().join(', ')}`);
-      if (parts.length) out.set(id, parts.join(' · '));
+    // batched: one terms query takes at most index.max_terms_count (65536) ids
+    for (let i = 0; i < ids.length; i += DOC_BATCH) {
+      const batch = ids.slice(i, i + DOC_BATCH);
+      const res: {
+        body: { hits: { hits: Array<{ _id: string; _source: Record<string, unknown> }> } };
+      } = await os.search({
+        index: s.docs_index,
+        body: {
+          size: batch.length,
+          query: byId ? { ids: { values: batch } } : { terms: { [s.docs_id_field]: batch } },
+          _source: byId ? fields : [...fields, s.docs_id_field],
+        },
+      });
+      for (const h of res.body.hits.hits) {
+        const id = byId ? h._id : String(sourceValue(h._source, s.docs_id_field));
+        const parts = fields
+          .map((f) => [f, sourceValue(h._source, f)] as const)
+          .filter(([, v]) => v != null && v !== '')
+          .map(([f, v]) => `${f}: ${[v].flat().join(', ')}`);
+        if (parts.length) out.set(id, parts.join(' · '));
+      }
     }
   } catch (e) {
     if (statusOf(e) !== 404) throw e; // no such index: every result counts as without document
@@ -1919,4 +2039,288 @@ async function explainLtr(
       hits,
     },
   };
+}
+
+/** The attribution overview of one model version over the searches in a time range. */
+async function attribution(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<AttributionReport> {
+  const index = ix.attribution;
+  const inRange = { range: { timestamp: { gte: f.from, lte: f.to } } };
+  let versions: { buckets: Array<{ key: string }> };
+  let schemas: { buckets: Array<{ key: number }> };
+  try {
+    const { body } = await os.search({
+      index,
+      body: {
+        size: 0,
+        query: inRange,
+        aggs: {
+          // most documents first: the default when none is asked for
+          versions: { terms: { field: 'model_version', size: 50 } },
+          schemas: { terms: { field: 'schema_version', size: 10 } },
+        },
+      },
+    });
+    ({ versions, schemas } = body.aggregations);
+  } catch (e) {
+    if (statusOf(e) === 404) return { status: 'missing', index };
+    throw e;
+  }
+  // a pattern matching nothing, or nothing in the range, looks the same: no versions
+  if (!versions.buckets.length) return { status: 'empty', index };
+  const found = schemas.buckets.map((b) => b.key);
+  if (found.some((v) => v !== ATTRIBUTION_SCHEMA_VERSION))
+    return { status: 'unsupported', index, schema_versions: found };
+  const names = versions.buckets.map((b) => b.key);
+  const version = names.includes(f.model_version) ? f.model_version : names[0];
+  const cardinality = { field: 'session_id', precision_threshold: ATTRIBUTION_PRECISION };
+  const { body } = await os.search({
+    index,
+    body: {
+      size: 0,
+      query: { bool: { filter: [inRange, { term: { model_version: version } }] } },
+      aggs: {
+        sessions: { cardinality },
+        converted: { sum: { field: 'last_search_credit' } },
+        credit: { sum: { field: 'credit' } },
+        earlier: {
+          filter: { term: { last_search_credit: 0 } },
+          aggs: { credit: { sum: { field: 'credit' } } },
+        },
+        // a converted session with a search before its last one: 2+ searches before the purchase
+        multi: {
+          filter: {
+            bool: { filter: [{ term: { converted: true } }, { term: { last_search_credit: 0 } }] },
+          },
+          aggs: { sessions: { cardinality } },
+        },
+        falls: { filter: { range: { delta: { lt: 0 } } } },
+        classes: {
+          terms: { field: 'class', size: 50 },
+          aggs: {
+            credit: { sum: { field: 'credit' } },
+            last: { sum: { field: 'last_search_credit' } },
+          },
+        },
+      },
+    },
+  });
+  return attributionReport(body.aggregations as AttributionAggs, {
+    index,
+    model_version: version,
+    model_versions: names,
+  });
+}
+
+/** A session's attribution documents; none while the tab is off or the index doesn't exist. */
+async function sessionAttributionDocs(
+  os: OpenSearchClient,
+  ix: Indices,
+  session: string
+): Promise<AttributionDoc[]> {
+  const features = await readSection<FeatureSettings>(os, 'features', DEFAULT_FEATURE_SETTINGS);
+  if (!features.attribution) return [];
+  try {
+    const hits = await searchHits<AttributionDoc>(os, ix.attribution, {
+      size: SESSION_DOCS,
+      query: { term: { session_id: session } },
+    });
+    return hits.hits.map((h) => h._source);
+  } catch (e) {
+    // the Sessions tab must keep working without an attribution index
+    if (statusOf(e) === 404) return [];
+    throw e;
+  }
+}
+
+const EXPLORE_ROWS = 10;
+
+/** The sessions with most credit to a search before the last, and with the largest falls. */
+async function attributionSessions(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<AttributionSessions> {
+  const scope = [
+    { range: { timestamp: { gte: f.from, lte: f.to } } },
+    { term: { model_version: f.model_version } },
+  ];
+  const top = async (extra: object, sort: object) => {
+    const hits = await searchHits<AttributionDoc>(os, ix.attribution, {
+      size: EXPLORE_ROWS,
+      _source: ['session_id', 'query_id', 'credit', 'delta'],
+      query: { bool: { filter: [...scope, extra] } },
+      sort: [sort, { query_id: 'asc' }],
+      collapse: { field: 'session_id' }, // one row per session: its top search
+    });
+    return hits.hits.map(({ _source: d }): AttributionSessionRow => ({
+      session_id: d.session_id,
+      query_id: d.query_id,
+      credit: d.credit,
+      delta: d.delta,
+    }));
+  };
+  return {
+    assisted: await top(
+      { bool: { filter: [{ term: { last_search_credit: 0 } }, { range: { credit: { gt: 0 } } }] } },
+      { credit: 'desc' }
+    ),
+    friction: await top({ range: { delta: { lt: 0 } } }, { delta: 'asc' }),
+  };
+}
+
+// shortcut: looks up at most this many searches of one query text; page through them if a
+// query this frequent needs complete examples
+const EXAMPLE_IDS = 10000;
+const EXAMPLE_STEPS = 50; // scored searches read per example session
+
+/** Converted sessions where a query's search got credit without being the last search. */
+async function attributionExamples(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string; query: string }
+): Promise<AttributionExamples> {
+  const range = { range: { timestamp: { gte: f.from, lte: f.to } } };
+  const searches = await searchHits<{ query_id: string }>(os, ix.queries, {
+    size: EXAMPLE_IDS,
+    track_total_hits: EXAMPLE_IDS + 1,
+    _source: ['query_id'],
+    query: { bool: { filter: [range, { term: { user_query: f.query } }] } },
+  });
+  const ids = searches.hits.map((h) => h._source.query_id);
+  const truncated = searches.total.value > ids.length;
+  const empty = { query: f.query, sessions: 0, rows: [], truncated };
+  if (!ids.length) return empty;
+  const version = { term: { model_version: f.model_version } };
+  // sessions whose last search has this text: last-search attribution already credits the query
+  const ended = await searchHits<AttributionDoc>(os, ix.attribution, {
+    size: EXAMPLE_IDS,
+    _source: ['session_id'],
+    query: {
+      bool: {
+        filter: [range, version, { terms: { query_id: ids } }, { term: { last_search_credit: 1 } }],
+      },
+    },
+  });
+  const res: {
+    body: Hits<AttributionDoc> & { aggregations: { sessions: { value: number } } };
+  } = await os.search({
+    index: ix.attribution,
+    body: {
+      size: EXPLORE_ROWS,
+      _source: ['session_id', 'credit'],
+      query: {
+        bool: {
+          filter: [
+            range,
+            version,
+            { terms: { query_id: ids } },
+            { term: { last_search_credit: 0 } },
+            { range: { credit: { gt: 0 } } },
+          ],
+          must_not: [{ terms: { session_id: ended.hits.map((h) => h._source.session_id) } }],
+        },
+      },
+      sort: [{ credit: 'desc' }, { query_id: 'asc' }],
+      collapse: { field: 'session_id' }, // a session that searched it twice is listed once
+      aggs: { sessions: { cardinality: { field: 'session_id' } } },
+    },
+  });
+  const top = res.body.hits.hits.map((h) => h._source);
+  if (!top.length) return empty;
+  // every scored search of those sessions, in order, with its text
+  const all = await searchHits<AttributionDoc>(os, ix.attribution, {
+    size: EXAMPLE_STEPS * top.length,
+    _source: ['session_id', 'query_id', 'delta', 'credit'],
+    query: { bool: { filter: [version, { terms: { session_id: top.map((d) => d.session_id) } }] } },
+    sort: [{ timestamp: 'asc' }, { query_id: 'asc' }],
+  });
+  const ids2 = [...new Set(all.hits.map((h) => h._source.query_id))];
+  const texts = await searchHits<{ query_id: string; user_query?: string }>(os, ix.queries, {
+    size: ids2.length,
+    _source: ['query_id', 'user_query'],
+    query: { terms: { query_id: ids2 } },
+    collapse: { field: 'query_id' },
+  });
+  const text = new Map(texts.hits.map((h) => [h._source.query_id, h._source.user_query ?? '']));
+  const steps = new Map<string, AttributionStep[]>();
+  for (const { _source: d } of all.hits) {
+    const list = steps.get(d.session_id) ?? [];
+    list.push({ query: text.get(d.query_id) ?? null, delta: d.delta, credit: d.credit });
+    steps.set(d.session_id, list);
+  }
+  return {
+    query: f.query,
+    sessions: res.body.aggregations.sessions.value,
+    truncated,
+    rows: top.map((d) => ({
+      session_id: d.session_id,
+      credit: d.credit,
+      steps: steps.get(d.session_id) ?? [],
+    })),
+  };
+}
+
+const CREDITED_CAP = 50000; // credited searches read for the query table
+const CREDITED_PAGE = 5000;
+const JOIN_BATCH = 1000;
+const QUERY_ROWS = 500;
+
+/** Credit per query text for one model version: credited searches joined to their user_query. */
+async function attributionQueries(
+  os: OpenSearchClient,
+  ix: Indices,
+  f: { from: string; to: string; model_version: string }
+): Promise<QueryContribution> {
+  type Credited = Pick<AttributionDoc, 'query_id' | 'credit' | 'last_search_credit'>;
+  const docs: Credited[] = [];
+  let after: unknown[] | undefined;
+  let total = 0;
+  // only searches with credit either way: the others add nothing to the table
+  const query = {
+    bool: {
+      filter: [
+        { range: { timestamp: { gte: f.from, lte: f.to } } },
+        { term: { model_version: f.model_version } },
+        {
+          bool: {
+            should: [
+              { range: { credit: { gt: 0 } } },
+              { range: { last_search_credit: { gt: 0 } } },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  while (docs.length < CREDITED_CAP) {
+    const page = await searchHits<Credited>(os, ix.attribution, {
+      size: Math.min(CREDITED_PAGE, CREDITED_CAP - docs.length),
+      track_total_hits: true,
+      _source: ['query_id', 'credit', 'last_search_credit'],
+      query,
+      sort: [{ query_id: 'asc' }],
+      ...(after ? { search_after: after } : {}),
+    });
+    total = page.total.value;
+    docs.push(...page.hits.map((h) => h._source));
+    if (page.hits.length === 0 || docs.length >= total) break;
+    after = (page.hits[page.hits.length - 1] as { sort?: unknown[] }).sort;
+  }
+  const text = new Map<string, string>();
+  const ids = [...new Set(docs.map((d) => d.query_id))];
+  for (let i = 0; i < ids.length; i += JOIN_BATCH) {
+    const batch = ids.slice(i, i + JOIN_BATCH);
+    const hits = await searchHits<{ query_id: string; user_query?: string }>(os, ix.queries, {
+      size: batch.length,
+      _source: ['query_id', 'user_query'],
+      query: { terms: { query_id: batch } },
+      collapse: { field: 'query_id' }, // a query_id can be logged more than once
+    });
+    for (const h of hits.hits) text.set(h._source.query_id, h._source.user_query ?? '');
+  }
+  return queryContribution(docs, text, { limit: QUERY_ROWS, truncated: total > docs.length });
 }

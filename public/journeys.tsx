@@ -49,7 +49,7 @@ const look = (key: string) =>
 export const tokenLabel = (key: string) =>
   `${look(key).label}${tokenCount(key) > 1 ? ` ×${tokenCount(key)}` : ''}`;
 /** Says when the chosen conversion's events cannot appear in paths, and why. */
-function ConversionWarning({ event, c }: { event: string; c: ConversionCheck }) {
+export function ConversionWarning({ event, c }: { event: string; c: ConversionCheck }) {
   if (c.total === 0)
     return (
       <EuiCallOut

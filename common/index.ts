@@ -304,12 +304,14 @@ export interface GeneralSettings {
   default_range: string; // start of the default time range, date math like now-30d
   page_size: number; // rows per page the list opens with
   ndcg_cutoff: number; // nDCG counts only the top this many results
+  conversion_event: string; // the action_name that counts as a conversion, e.g. purchase
 }
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   default_range: 'now-30d',
   page_size: 50,
   ndcg_cutoff: 10,
+  conversion_event: 'purchase',
 };
 
 export function validateGeneralSettings(s: GeneralSettings): string[] {
@@ -320,6 +322,8 @@ export function validateGeneralSettings(s: GeneralSettings): string[] {
     errors.push(`rows per page must be one of ${PAGE_SIZES.join(', ')}`);
   if (!Number.isInteger(s.ndcg_cutoff) || s.ndcg_cutoff < 1 || s.ndcg_cutoff > 100)
     errors.push('nDCG cutoff must be a whole number from 1 to 100');
+  if (!/^\S{1,100}$/.test(s.conversion_event))
+    errors.push('conversion event must be one action name, without spaces');
   return errors;
 }
 
@@ -331,6 +335,7 @@ export interface Indices {
   queries: string;
   events: string;
   judgments: string; // written by you and by the LLM judge
+  attribution: string; // read only: filled by an offline model (ADR 0011)
   // the product catalogue the LLM judge reads each result's text from: the index, the field
   // holding UBI's object id (_id for the document id) and the fields it is shown
   docs_index: string;
@@ -343,6 +348,7 @@ export const ubiIndexNames = (prefix: string) => ({
   queries: `${prefix}_queries`,
   events: `${prefix}_events`,
   judgments: `${prefix}_judgments`,
+  attribution: `${prefix}_attribution`,
 });
 
 export const DEFAULT_INDICES: Indices = {
@@ -473,9 +479,14 @@ export interface LtrResponse {
 export interface FeatureSettings {
   diversity: boolean;
   journeys: boolean;
+  attribution: boolean;
 }
 
-export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = { diversity: false, journeys: true };
+export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
+  diversity: false,
+  journeys: true,
+  attribution: false, // a preview on fictional data until an attribution index exists (ADR 0011)
+};
 
 export interface Settings {
   features: FeatureSettings;
@@ -826,6 +837,7 @@ export interface SessionJourney {
 export interface SessionDetailResponse extends SessionJourney {
   session_id: string;
   truncated: boolean; // more docs than were read
+  attribution: SessionAttribution | null; // null: feature off, no index or nothing for the session
 }
 
 const objectOf = (e: SessionEvent) => e.event_attributes?.object?.object_id;
@@ -1225,9 +1237,20 @@ export interface ConversionCheck {
   no_session_linked: number; // of those, whose query_id matches a logged search
 }
 
+/** Sessions that went the same way up to their conversion or end, and how many converted. */
+export interface JourneyPatternRow {
+  path: string[]; // the path without its last token (the conversion or end)
+  sessions: number;
+  converted: number;
+  rate: number;
+}
+
 export interface JourneyReport {
   version: number;
   conversion_check?: ConversionCheck; // set when a conversion is chosen
+  // set when a conversion is chosen: by pattern, over every cohort (the cohort only picks paths)
+  patterns?: JourneyPatternRow[];
+  conversion_rate?: number; // of the sessions with the minimum searches
   eligible: number; // sessions starting in the range with the minimum searches, in the cohort
   started_before: number; // read because they had activity in the range, but started earlier
   distinct_paths: number;
@@ -1280,6 +1303,20 @@ export function journeyReport(
       examples: [...g.ids].sort().slice(0, 5),
     }));
 
+  const byPattern = new Map<string, JourneyPatternRow>();
+  for (const x of base) {
+    const path = x.path.slice(0, -1);
+    const k = path.join('>');
+    const g = byPattern.get(k) ?? { path, sessions: 0, converted: 0, rate: 0 };
+    g.sessions++;
+    if (x.converted) g.converted++;
+    g.rate = g.converted / g.sessions;
+    byPattern.set(k, g);
+  }
+  const patterns = [...byPattern.values()]
+    .sort((a, b) => b.sessions - a.sessions || a.path.join('>').localeCompare(b.path.join('>')))
+    .slice(0, o.top);
+
   const excluded: Record<string, number> = {};
   for (const s of started)
     for (const [a, n] of Object.entries(s.ex)) excluded[a] = (excluded[a] ?? 0) + n;
@@ -1293,5 +1330,259 @@ export function journeyReport(
     proxy: eligible.filter((x) => x.s.proxy).length,
     excluded,
     paths,
+    ...(o.conversion
+      ? {
+          patterns,
+          conversion_rate: base.length ? base.filter((x) => x.converted).length / base.length : 0,
+        }
+      : {}),
+  };
+}
+
+/** One document of the attribution index (ADR 0011); written by an offline model, never here. */
+export interface AttributionDoc {
+  query_id: string;
+  session_id: string;
+  timestamp: string;
+  p_before: number;
+  p_after: number;
+  delta: number;
+  credit: number; // adds up to 1 per converted session
+  last_search_credit: number; // 1 for the last search before the purchase
+  converted: boolean; // a purchase follows this search in its session
+  class: string;
+  model_version: string;
+  schema_version: number;
+}
+
+export const ATTRIBUTION_SCHEMA_VERSION = 1;
+export const ATTRIBUTION_PRECISION = 40000; // cardinality is exact below this many sessions
+
+/** The overview aggregations of one model version, as OpenSearch returns them. */
+export interface AttributionAggs {
+  sessions: { value: number };
+  converted: { value: number };
+  credit: { value: number };
+  earlier: { credit: { value: number } };
+  multi: { sessions: { value: number } };
+  falls: { doc_count: number };
+  classes: {
+    buckets: Array<{
+      key: string;
+      doc_count: number;
+      credit: { value: number };
+      last: { value: number };
+    }>;
+  };
+}
+
+export interface AttributionClass {
+  class: string;
+  searches: number;
+  credit_share: number; // share of all learned credit
+  last_share: number; // share of all last-search credit
+}
+
+export type AttributionReport =
+  | { status: 'missing' | 'empty'; index: string }
+  | { status: 'unsupported'; index: string; schema_versions: number[] }
+  | {
+      status: 'ok';
+      index: string;
+      model_version: string;
+      model_versions: string[];
+      sessions: number;
+      converted_sessions: number;
+      multi_search_conversions: number;
+      multi_search_share: number | null; // of converted sessions
+      earlier_credit_share: number | null; // credit to searches that were not the last one
+      credit_total: number; // equals converted_sessions unless sessions cross the range's edge
+      falls: number; // searches after which the predicted chance fell
+      classes: AttributionClass[];
+      approximate: boolean;
+    };
+
+/** The overview of one model version from its aggregations. */
+export function attributionReport(
+  a: AttributionAggs,
+  o: { index: string; model_version: string; model_versions: string[] }
+): AttributionReport {
+  const credit = a.credit.value;
+  const converted = Math.round(a.converted.value); // one last search per converted session
+  const last = a.classes.buckets.reduce((s, b) => s + b.last.value, 0);
+  return {
+    status: 'ok',
+    ...o,
+    sessions: a.sessions.value,
+    converted_sessions: converted,
+    multi_search_conversions: a.multi.sessions.value,
+    multi_search_share: converted ? a.multi.sessions.value / converted : null,
+    earlier_credit_share: credit ? a.earlier.credit.value / credit : null,
+    credit_total: credit,
+    falls: a.falls.doc_count,
+    classes: a.classes.buckets
+      .map((b) => ({
+        class: b.key,
+        searches: b.doc_count,
+        credit_share: credit ? b.credit.value / credit : 0,
+        last_share: last ? b.last.value / last : 0,
+      }))
+      .sort((x, y) => y.credit_share - x.credit_share || x.class.localeCompare(y.class)),
+    approximate:
+      a.sessions.value > ATTRIBUTION_PRECISION || a.multi.sessions.value > ATTRIBUTION_PRECISION,
+  };
+}
+
+/** The classes that learned attribution credits more than last-search does, or null if none. */
+export function undervaluedClasses(classes: AttributionClass[]) {
+  const up = classes.filter((c) => c.credit_share > c.last_share);
+  if (!up.length) return null;
+  return {
+    classes: up.map((c) => c.class),
+    credit_share: up.reduce((s, c) => s + c.credit_share, 0),
+    last_share: up.reduce((s, c) => s + c.last_share, 0),
+  };
+}
+
+/** One search of a session as an attribution model scored it. */
+export interface AttributionPoint {
+  n: number; // the search's order in the session
+  query_id: string;
+  p_after: number;
+  delta: number;
+  credit: number;
+}
+
+export interface SessionAttribution {
+  model_version: string;
+  model_versions: string[];
+  base: number; // the chance before the first scored search
+  points: AttributionPoint[];
+}
+
+/**
+ * A session's attribution documents matched to its searches by query_id, for one model version:
+ * the one with the most documents in the session (ties by name). Documents of searches the
+ * session panel did not read are left out.
+ */
+export function sessionAttribution(
+  docs: AttributionDoc[],
+  searches: Array<Pick<JourneySearch, 'n' | 'query_id'>>
+): SessionAttribution | null {
+  const count = new Map<string, number>();
+  for (const d of docs) count.set(d.model_version, (count.get(d.model_version) ?? 0) + 1);
+  const versions = [...count.keys()].sort(
+    (a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b)
+  );
+  if (!versions.length) return null;
+  const nOf = new Map<string, number>();
+  for (const s of searches) if (!nOf.has(s.query_id)) nOf.set(s.query_id, s.n); // a repeated id: its first search
+  const mine = docs
+    .filter((d) => d.model_version === versions[0] && nOf.has(d.query_id))
+    .map((d) => ({ d, n: nOf.get(d.query_id)! }))
+    .sort((a, b) => a.n - b.n);
+  if (!mine.length) return null;
+  return {
+    model_version: versions[0],
+    model_versions: versions,
+    base: mine[0].d.p_before,
+    points: mine.map(({ d, n }) => ({
+      n,
+      query_id: d.query_id,
+      p_after: d.p_after,
+      delta: d.delta,
+      credit: d.credit,
+    })),
+  };
+}
+
+/** A search worth a look, with its session. */
+export interface AttributionSessionRow {
+  session_id: string;
+  query_id: string;
+  credit: number;
+  delta: number;
+}
+
+/** One scored search of a session, for the examples' journey. */
+export interface AttributionStep {
+  query: string | null; // null when the queries index has no text for it
+  delta: number;
+  credit: number;
+}
+
+/** A converted session where a query helped without being the last search. */
+export interface AttributionExample {
+  session_id: string;
+  credit: number; // the query's search's share of the session's conversion
+  steps: AttributionStep[]; // the session's scored searches in order
+}
+
+export interface AttributionExamples {
+  query: string;
+  sessions: number; // all such sessions in range, of which rows are the most credited
+  rows: AttributionExample[];
+  truncated: boolean; // the query had more searches than were looked up
+}
+
+export interface AttributionSessions {
+  assisted: AttributionSessionRow[]; // most credit to a search that was not the last one
+  friction: AttributionSessionRow[]; // the largest falls in predicted chance
+}
+
+export interface QueryCreditRow {
+  query: string;
+  searches: number; // credited searches of the query
+  last: number; // conversions credited to it by last-search attribution
+  learned: number; // conversions credited to it by the model
+  difference: number; // learned - last
+}
+
+export interface QueryContribution {
+  rows: QueryCreditRow[]; // the largest differences either way, at most the limit
+  queries: number; // distinct queries with credit
+  searches: number; // credited searches read
+  truncated: boolean; // more credited searches than were read
+  unmatched: number; // credited searches whose query_id is not in the queries index
+  single_text: boolean; // every credited search has the same text: no per-query view
+  undervalued: number; // queries the model credits with at least one conversion more than last search
+}
+
+export const UNDERVALUED_MIN = 1; // conversions more than last-search credit
+
+/** Credit per query text, last-search against learned; largest differences first. */
+export function queryContribution(
+  docs: Array<Pick<AttributionDoc, 'query_id' | 'credit' | 'last_search_credit'>>,
+  text: Map<string, string>,
+  o: { limit: number; truncated: boolean }
+): QueryContribution {
+  const by = new Map<string, QueryCreditRow>();
+  let unmatched = 0;
+  for (const d of docs) {
+    const q = text.get(d.query_id);
+    if (q === undefined) {
+      unmatched++;
+      continue;
+    }
+    const r = by.get(q) ?? { query: q, searches: 0, last: 0, learned: 0, difference: 0 };
+    r.searches++;
+    r.last += d.last_search_credit;
+    r.learned += d.credit;
+    r.difference = r.learned - r.last;
+    by.set(q, r);
+  }
+  const all = [...by.values()];
+  return {
+    rows: [...all]
+      .sort(
+        (a, b) => Math.abs(b.difference) - Math.abs(a.difference) || a.query.localeCompare(b.query)
+      )
+      .slice(0, o.limit),
+    queries: all.length,
+    searches: docs.length,
+    truncated: o.truncated,
+    unmatched,
+    single_text: all.length === 1 && docs.length - unmatched > 1,
+    undervalued: all.filter((r) => r.difference >= UNDERVALUED_MIN).length,
   };
 }

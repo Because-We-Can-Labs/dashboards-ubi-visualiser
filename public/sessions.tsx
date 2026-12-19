@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Criteria,
+  EuiAccordion,
   EuiBadge,
   EuiBasicTable,
   EuiBasicTableColumn,
@@ -21,14 +22,17 @@ import {
   EuiStat,
   EuiSuperDatePicker,
   EuiText,
+  EuiTextColor,
   EuiTitle,
 } from '@elastic/eui';
+import { Axis, Chart, LineSeries, Position, ScaleType, Settings } from '@elastic/charts';
 import { HttpStart } from '../../../src/core/public';
 import {
   API_BASE,
   PAGE_SIZES,
   SessionDetailResponse,
   SessionListResponse,
+  SessionAttribution,
   SessionRow,
   SessionSort,
   TimelineItem,
@@ -259,6 +263,90 @@ export function SessionsView({
   );
 }
 
+const pp = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)} pp`;
+const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+// credit adds up to 1 in a converted session and is 0 in all others
+const convertedOf = (a: SessionAttribution) => a.points.some((p) => p.credit > 0);
+
+/** The model's chance of a conversion after each search of the session. */
+function AttributionCurve({ a }: { a: SessionAttribution }) {
+  const data = [
+    { x: 'Start', p: a.base * 100 },
+    ...a.points.map((p) => ({ x: `#${p.n}`, p: p.p_after * 100 })),
+  ];
+  return (
+    <>
+      <EuiTitle size="xs">
+        <h3>Predicted chance of a conversion</h3>
+      </EuiTitle>
+      <EuiText size="xs" color="subdued">
+        <p>
+          After each search, from attribution model <strong>{a.model_version}</strong>
+          {a.model_versions.length > 1 &&
+            ` (the version with most searches here; ${a.model_versions.length - 1} more in the index)`}
+          .{' '}
+          {convertedOf(a)
+            ? 'This session ended in a conversion: its searches share 100% credit for it.'
+            : 'This session did not end in a conversion, so there is no credit to share: the curve only shows how the chance moved.'}
+        </p>
+      </EuiText>
+      <Chart size={{ height: 200 }}>
+        <Settings showLegend={false} />
+        <Axis id="x" position={Position.Bottom} />
+        <Axis
+          id="y"
+          position={Position.Left}
+          domain={{ min: 0, max: 100 }}
+          tickFormat={(v) => `${v}%`}
+        />
+        <LineSeries
+          id="p"
+          name="Predicted chance of a conversion"
+          color="#54B399"
+          xScaleType={ScaleType.Ordinal}
+          yScaleType={ScaleType.Linear}
+          xAccessor="x"
+          yAccessors={['p']}
+          data={data}
+        />
+      </Chart>
+      <EuiSpacer />
+    </>
+  );
+}
+
+/** How to read the attribution curve and the timeline's Attribution column. */
+function AttributionHelp({ a }: { a: SessionAttribution }) {
+  return (
+    <EuiAccordion id="attributionCurveHelp" buttonContent="How to read this">
+      <EuiText size="s">
+        <ul>
+          <li>
+            <strong>Start</strong> ({pct(a.base)}) is the chance the model gives before the
+            session&apos;s first search: about how often a session with a search ends in a
+            conversion at all. It is the first search&apos;s &ldquo;before&rdquo; value in the
+            attribution index.
+          </li>
+          <li>
+            <strong>#1, #2…</strong> are the chance right after each search; the number is the
+            Search # in the timeline below.
+          </li>
+          <li>
+            <strong>pp</strong> (percentage points) in the timeline is the change from the point
+            before: +4 pp means, for example, 7% → 11%. Green is a rise, red a fall.
+          </li>
+          <li>
+            <strong>Credit</strong> exists only in sessions that ended in a conversion: 100% for the
+            conversion, split among the searches in proportion to how much each raised the chance. A
+            search that lowered it gets 0%. If none raised it, the last search gets everything.
+          </li>
+          <li>This is what the model predicts, not proof that a search caused the conversion.</li>
+        </ul>
+      </EuiText>
+    </EuiAccordion>
+  );
+}
+
 function SessionFlyout({
   http,
   id,
@@ -329,6 +417,31 @@ function SessionFlyout({
         ),
     },
     { field: 'search', name: 'Search #', render: searchLink },
+    ...(d?.attribution
+      ? [
+          {
+            name: 'Attribution',
+            render: (t: TimelineItem) => {
+              const p =
+                t.action === 'search' ? d.attribution!.points.find((x) => x.n === t.search) : null;
+              return p ? (
+                <span>
+                  <EuiTextColor color={p.delta < 0 ? 'danger' : 'success'}>
+                    <strong>{pp(p.delta)}</strong>
+                  </EuiTextColor>{' '}
+                  {convertedOf(d.attribution!) ? (
+                    `· credit ${Math.round(p.credit * 100)}%`
+                  ) : (
+                    <EuiTextColor color="subdued">· no conversion, no credit</EuiTextColor>
+                  )}
+                </span>
+              ) : (
+                ''
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -375,6 +488,7 @@ function SessionFlyout({
               </EuiFlexItem>
             </EuiFlexGroup>
             <EuiSpacer />
+            {d.attribution && <AttributionCurve a={d.attribution} />}
             <EuiTitle size="xs">
               <h3>
                 Timeline{' '}
@@ -388,6 +502,12 @@ function SessionFlyout({
               items={d.timeline}
               columns={timelineColumns}
             />
+            {d.attribution && (
+              <>
+                <EuiSpacer />
+                <AttributionHelp a={d.attribution} />
+              </>
+            )}
           </>
         )}
       </EuiFlyoutBody>

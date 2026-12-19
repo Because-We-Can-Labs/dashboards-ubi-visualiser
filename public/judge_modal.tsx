@@ -126,6 +126,11 @@ export function JudgeModal({
               The judge is called once per query and every call is billed by its provider. Your own
               judgement, where there is one, still wins over the judge&apos;s grade.
             </p>
+            <p>
+              <strong>Judge all</strong> judges all {count.pairs} results, so on a wide time range
+              the LLM cost can be large. Check the count above first, or narrow the filters. Keep
+              this page open: judging stops if you leave it, and what is already judged is kept.
+            </p>
           </EuiText>
         )}
         {totals && (
