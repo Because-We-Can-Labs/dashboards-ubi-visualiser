@@ -266,6 +266,7 @@ export interface SearchFilters {
   to: string;
   segment: Segment | ''; // '' = all
   event: string; // action_name the search's own events must include; '' = any
+  id?: string; // one search's query_id; '' or absent = any
 }
 
 export interface UnjudgedCount {
@@ -532,6 +533,17 @@ export function clickStats(positions: number[]): ClickStats {
     lowest_click_rank: Math.max(...valid),
     rr: 1 / top,
   };
+}
+
+/** A click's 1-based rank: its own position, else where its object is in the search's results. */
+export function clickRank(
+  ordinal: number | undefined,
+  objectId: string | undefined,
+  hitIds: Array<string | null> | undefined
+): number | undefined {
+  if (ordinal != null) return ordinal;
+  const i = objectId == null ? -1 : (hitIds ?? []).indexOf(objectId);
+  return i >= 0 ? i + 1 : undefined;
 }
 
 /** Mean of reciprocal ranks; searches without clicks count as 0. */

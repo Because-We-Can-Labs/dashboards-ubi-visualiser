@@ -51,15 +51,15 @@ export function JudgeModal({
   const [remaining, setRemaining] = useState<number | null>(null);
   const cancelled = useRef(false);
 
-  const { q, client, segment, event, from, to } = filters;
+  const { q, client, segment, event, from, to, id = '' } = filters;
   useEffect(() => {
     http
       .get<UnjudgedCount>(`${API_BASE}/judge/unjudged`, {
-        query: { q, client, segment, event, from, to },
+        query: { q, client, segment, event, from, to, id },
       })
       .then(setCount)
       .catch((e) => setError(httpErrorMessage(e)));
-  }, [http, q, client, segment, event, from, to]);
+  }, [http, q, client, segment, event, from, to, id]);
 
   const run = async (limit: number) => {
     cancelled.current = false;
@@ -108,13 +108,22 @@ export function JudgeModal({
       </EuiModalHeader>
       <EuiModalBody>
         {error && <EuiCallOut color="danger" title={error} size="s" />}
-        {!count && !error && <EuiLoadingSpinner size="l" />}
+        {!count && !error && (
+          <EuiText size="s" color="subdued">
+            <p>
+              <EuiLoadingSpinner size="m" /> Counting the results that need a judgement: their
+              searches, existing judgements and documents. On a wide time range this can take a
+              while.
+            </p>
+          </EuiText>
+        )}
         {count && (
           <EuiText size="s">
             <p>
-              <strong>{count.pairs}</strong> results have no judgement yet, in {count.queries}{' '}
-              queries of the {count.searches} searches that match the list&apos;s current filters
-              (query, user, segment, event, time range). A result counts once per query.
+              <strong>{count.pairs}</strong> results have no judgement yet
+              {id
+                ? ' in this search.'
+                : `, in ${count.queries} queries of the ${count.searches} searches that match the list's current filters (query, user, segment, event, time range). A result counts once per query.`}
             </p>
             {count.no_document > 0 && (
               <p>

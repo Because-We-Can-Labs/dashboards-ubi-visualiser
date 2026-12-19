@@ -91,9 +91,11 @@ import {
   SessionListResponse,
   SessionQueryDoc,
   SessionRow,
+  clickRank,
 } from '../common';
 
 const ORDINAL = 'event_attributes.position.ordinal';
+const OBJECT_ID = 'event_attributes.object.object_id';
 
 // the parts of OpenSearch responses these routes read
 interface LtrStoreModel {
@@ -119,7 +121,10 @@ interface EventAggs {
     q: {
       buckets: Array<
         Bucket & {
-          clicks: { pos: { buckets: Array<Bucket<number>> } };
+          clicks: {
+            pos: { buckets: Array<Bucket<number>> };
+            unplaced: { o: { buckets: Bucket[] } };
+          };
           actions: { buckets: Bucket[] };
         }
       >;
@@ -208,8 +213,9 @@ interface QueryDoc {
 }
 
 /** The list page's filters as an OpenSearch bool filter on ubi_queries. */
-function searchFilter({ q, client, from, to }: SearchFilters) {
+function searchFilter({ q, client, from, to, id }: SearchFilters) {
   const filter: object[] = [{ range: { timestamp: { gte: from, lte: to } } }];
+  if (id) filter.push({ term: { query_id: id } });
   if (q) filter.push({ prefix: { user_query: { value: q, case_insensitive: true } } });
   if (client) filter.push({ term: { client_id: client } });
   return filter;
@@ -217,6 +223,7 @@ function searchFilter({ q, client, from, to }: SearchFilters) {
 
 interface EventSummary {
   positions: number[];
+  unplaced?: string[]; // objects of clicks without a position, one entry per click
   actions: Record<string, number>;
 }
 
@@ -236,7 +243,13 @@ async function summarizeEvents(client: OpenSearchClient, ix: Indices, queryIds: 
             // clicks only: carts and purchases happen at the same positions
             clicks: {
               filter: { term: { action_name: 'click' } },
-              aggs: { pos: { terms: { field: ORDINAL, size: 1000 } } },
+              aggs: {
+                pos: { terms: { field: ORDINAL, size: 1000 } },
+                unplaced: {
+                  filter: { bool: { must_not: { exists: { field: ORDINAL } } } },
+                  aggs: { o: { terms: { field: OBJECT_ID, size: 1000 } } },
+                },
+              },
             },
             actions: { terms: { field: 'action_name', size: 50 } },
           },
@@ -248,9 +261,12 @@ async function summarizeEvents(client: OpenSearchClient, ix: Indices, queryIds: 
     const positions: number[] = [];
     for (const p of b.clicks.pos.buckets)
       for (let i = 0; i < p.doc_count; i++) positions.push(Number(p.key));
+    const unplaced: string[] = [];
+    for (const o of b.clicks.unplaced.o.buckets)
+      for (let i = 0; i < o.doc_count; i++) unplaced.push(o.key);
     const actions: Record<string, number> = {};
     for (const a of b.actions.buckets) actions[a.key] = a.doc_count;
-    out.set(b.key, { positions, actions });
+    out.set(b.key, { positions, unplaced, actions });
   }
   return out;
 }
@@ -271,7 +287,10 @@ function toRow(
     timestamp: doc.timestamp,
     results: doc.query_response_hit_ids?.length ?? 0,
     actions: ev?.actions ?? {},
-    ...clickStats(ev?.positions ?? []),
+    ...clickStats([
+      ...(ev?.positions ?? []),
+      ...(ev?.unplaced ?? []).map((o) => clickRank(undefined, o, doc.query_response_hit_ids) ?? 0),
+    ]),
     // all click events, also those without a usable position (those only skip the click ranks and RR)
     clicks: ev?.actions.click ?? 0,
   };
@@ -998,7 +1017,14 @@ export function defineRoutes(router: IRouter) {
         const events = eventHits.hits.map((h) => h._source);
         const positions = events
           .filter((e) => e.action_name === 'click')
-          .map((e) => Number(e.event_attributes?.position?.ordinal));
+          .map(
+            (e) =>
+              clickRank(
+                e.event_attributes?.position?.ordinal,
+                e.event_attributes?.object?.object_id,
+                doc.query_response_hit_ids
+              ) ?? 0
+          );
         const actions: Record<string, number> = {};
         for (const e of events) actions[e.action_name] = (actions[e.action_name] ?? 0) + 1;
         const judgments = await loadJudgments(os, ix, [doc.user_query ?? '']);
@@ -1024,6 +1050,7 @@ export function defineRoutes(router: IRouter) {
     to: schema.string({ defaultValue: 'now' }),
     segment: segmentSchema,
     event: eventSchema,
+    id: schema.string({ defaultValue: '', maxLength: 200 }),
   };
 
   router.get(

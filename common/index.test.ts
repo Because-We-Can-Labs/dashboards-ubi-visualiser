@@ -4,6 +4,7 @@
  */
 
 import {
+  clickRank,
   clickStats,
   DEFAULT_GENERAL_SETTINGS,
   DEFAULT_INDICES,
@@ -136,6 +137,15 @@ describe('ndcg', () => {
   it('mean skips nulls', () => {
     expect(mean([1, null, 0])).toBe(0.5);
     expect(mean([null])).toBeNull();
+  });
+});
+
+describe('clickRank', () => {
+  it('uses the position when there is one, else the place in the results', () => {
+    expect(clickRank(4, 'b', ['a', 'b'])).toBe(4);
+    expect(clickRank(undefined, 'b', ['a', 'b'])).toBe(2);
+    expect(clickRank(undefined, 'z', ['a', 'b'])).toBeUndefined();
+    expect(clickRank(undefined, undefined, ['a'])).toBeUndefined();
   });
 });
 
