@@ -41,9 +41,23 @@ describe('JudgeModal', () => {
   it('shows the count for the filters before anything runs', async () => {
     const { http, post } = setup([]);
     await screen.findByText('25');
-    expect(http.get).toHaveBeenCalledWith('/api/ubi_visualiser/judge/unjudged', { query: FILTERS });
+    expect(http.get).toHaveBeenCalledWith('/api/ubi_visualiser/judge/unjudged', {
+      query: { ...FILTERS, id: '' },
+    });
     expect(screen.getByText(/2 more are skipped/)).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('judges one search when given its id', async () => {
+    const http = {
+      get: jest.fn().mockResolvedValue(COUNT),
+      post: jest.fn(),
+    } as unknown as HttpStart;
+    render(<JudgeModal http={http} filters={{ ...FILTERS, id: 'ks-1' }} onClose={jest.fn()} />);
+    await screen.findByText(/in this search/);
+    expect(http.get).toHaveBeenCalledWith('/api/ubi_visualiser/judge/unjudged', {
+      query: { ...FILTERS, id: 'ks-1' },
+    });
   });
 
   it('judges 10 in one request', async () => {

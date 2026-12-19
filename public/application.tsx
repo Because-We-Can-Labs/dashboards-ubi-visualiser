@@ -48,6 +48,7 @@ import {
 import { SettingsModal } from './settings';
 import {
   API_BASE,
+  clickRank,
   DEFAULT_FEATURE_SETTINGS,
   DEFAULT_GENERAL_SETTINGS,
   GeneralSettings,
@@ -228,15 +229,19 @@ function SearchFlyout({
   http,
   queryId,
   cutoff,
+  judgeOn,
   onClose,
 }: {
   http: HttpStart;
   queryId: string;
   cutoff: number;
+  judgeOn: boolean;
   onClose: () => void;
 }) {
   const [data, setData] = useState<SearchDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [judging, setJudging] = useState(false);
+  const [reloads, setReloads] = useState(0);
   const ltr = useLtr(http, queryId);
 
   useEffect(() => {
@@ -245,7 +250,7 @@ function SearchFlyout({
       .get<SearchDetailResponse>(`${API_BASE}/searches/${encodeURIComponent(queryId)}`)
       .then(setData)
       .catch((e) => setError(httpErrorMessage(e)));
-  }, [http, queryId]);
+  }, [http, queryId, reloads]);
 
   // results in the order shown, with what happened at each rank
   const results = useMemo(() => {
@@ -330,7 +335,15 @@ function SearchFlyout({
                   titleSize="s"
                 />
               </EuiFlexItem>
-              <EuiFlexItem />
+              <EuiFlexItem>
+                {judgeOn && s.judged < s.results && (
+                  <div>
+                    <EuiButton size="s" iconType={RobotIcon} onClick={() => setJudging(true)}>
+                      Judge these results
+                    </EuiButton>
+                  </div>
+                )}
+              </EuiFlexItem>
             </EuiFlexGroup>
             <EuiSpacer />
             <EuiTitle size="s">
@@ -381,7 +394,12 @@ function SearchFlyout({
                 { field: 'action_name', name: 'Action' },
                 {
                   name: 'Position',
-                  render: (e: UbiEvent) => e.event_attributes?.position?.ordinal ?? '—',
+                  render: (e: UbiEvent) =>
+                    clickRank(
+                      e.event_attributes?.position?.ordinal,
+                      e.event_attributes?.object?.object_id,
+                      data.hit_ids
+                    ) ?? '—',
                 },
                 {
                   name: 'Object',
@@ -409,6 +427,24 @@ function SearchFlyout({
           </>
         )}
       </EuiFlyoutBody>
+      {judging && s && (
+        <JudgeModal
+          http={http}
+          filters={{
+            q: '',
+            client: '',
+            segment: '',
+            event: '',
+            from: s.timestamp,
+            to: s.timestamp,
+            id: queryId,
+          }}
+          onClose={(judgedAny) => {
+            setJudging(false);
+            if (judgedAny) setReloads((n) => n + 1); // nDCG and relevance change
+          }}
+        />
+      )}
     </EuiFlyout>
   );
 }
@@ -894,6 +930,7 @@ function App({
             http={http}
             queryId={selected}
             cutoff={cutoff}
+            judgeOn={judgeOn}
             onClose={() => setSelected(null)}
           />
         )}
