@@ -48,6 +48,27 @@ describe('JudgeModal', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('judges the page on screen through its ids, spinning only that button', async () => {
+    let finish: (r: JudgeRunResult) => void = () => {};
+    const post = jest.fn(
+      (_url: string, _o: { body: string }) =>
+        new Promise<JudgeRunResult>((resolve) => (finish = resolve))
+    );
+    const http = {
+      get: jest.fn().mockResolvedValue(COUNT),
+      post,
+    } as unknown as HttpStart;
+    render(<JudgeModal http={http} filters={FILTERS} pageIds={['a', 'b']} onClose={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Judge this page 25/ }));
+    const spins = (name: RegExp) =>
+      screen.getByRole('button', { name }).querySelector('.euiLoadingSpinner') !== null;
+    await waitFor(() => expect(spins(/Judge this page/)).toBe(true));
+    expect(spins(/Judge all/)).toBe(false);
+    finish(run({ judged: 4, remaining: 0 }));
+    await screen.findByText(/0 still unjudged on this page/);
+    expect(JSON.parse(post.mock.calls[0][1].body).filters.id).toBe('a,b');
+  });
+
   it('judges one search when given its id', async () => {
     const http = {
       get: jest.fn().mockResolvedValue(COUNT),
