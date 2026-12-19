@@ -1807,6 +1807,8 @@ async function unjudged(os: OpenSearchClient, ix: Indices, filters: SearchFilter
   return { pairs, texts, searches: docs.length, noDocument: candidates.length - pairs.length };
 }
 
+const DOC_BATCH = 10000; // index.max_result_window caps one page
+
 /** object id -> "field: value · field: value" from the documents index; missing ids absent. */
 async function documentTexts(os: OpenSearchClient, s: Indices, ids: string[]) {
   const out = new Map<string, string>();
@@ -1815,24 +1817,27 @@ async function documentTexts(os: OpenSearchClient, s: Indices, ids: string[]) {
   const fields = docsFields(s);
   const byId = s.docs_id_field === '_id';
   try {
-    // shortcut: up to 10000 distinct results per scan
-    const res: {
-      body: { hits: { hits: Array<{ _id: string; _source: Record<string, unknown> }> } };
-    } = await os.search({
-      index: s.docs_index,
-      body: {
-        size: Math.min(ids.length, 10000),
-        query: byId ? { ids: { values: ids } } : { terms: { [s.docs_id_field]: ids } },
-        _source: byId ? fields : [...fields, s.docs_id_field],
-      },
-    });
-    for (const h of res.body.hits.hits) {
-      const id = byId ? h._id : String(sourceValue(h._source, s.docs_id_field));
-      const parts = fields
-        .map((f) => [f, sourceValue(h._source, f)] as const)
-        .filter(([, v]) => v != null && v !== '')
-        .map(([f, v]) => `${f}: ${[v].flat().join(', ')}`);
-      if (parts.length) out.set(id, parts.join(' · '));
+    // batched: one terms query takes at most index.max_terms_count (65536) ids
+    for (let i = 0; i < ids.length; i += DOC_BATCH) {
+      const batch = ids.slice(i, i + DOC_BATCH);
+      const res: {
+        body: { hits: { hits: Array<{ _id: string; _source: Record<string, unknown> }> } };
+      } = await os.search({
+        index: s.docs_index,
+        body: {
+          size: batch.length,
+          query: byId ? { ids: { values: batch } } : { terms: { [s.docs_id_field]: batch } },
+          _source: byId ? fields : [...fields, s.docs_id_field],
+        },
+      });
+      for (const h of res.body.hits.hits) {
+        const id = byId ? h._id : String(sourceValue(h._source, s.docs_id_field));
+        const parts = fields
+          .map((f) => [f, sourceValue(h._source, f)] as const)
+          .filter(([, v]) => v != null && v !== '')
+          .map(([f, v]) => `${f}: ${[v].flat().join(', ')}`);
+        if (parts.length) out.set(id, parts.join(' · '));
+      }
     }
   } catch (e) {
     if (statusOf(e) !== 404) throw e; // no such index: every result counts as without document
