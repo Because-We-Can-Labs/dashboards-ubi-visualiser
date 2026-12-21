@@ -116,7 +116,7 @@ from the release URL:
 
 ```sh
 bin/opensearch-dashboards-plugin install \
-  https://github.com/It-Depends-Lab/dashboards-ubi-visualiser/releases/download/v<version>/ubiVisualiser-<version>-osd-<dashboards-version>.zip
+  https://github.com/Because-We-Can-Labs/dashboards-ubi-visualiser/releases/download/v<version>/ubiVisualiser-<version>-osd-<dashboards-version>.zip
 ```
 
 or download it and use `file:///path/to/ubiVisualiser-<version>-osd-<dashboards-version>.zip`. The file name is only a label:
